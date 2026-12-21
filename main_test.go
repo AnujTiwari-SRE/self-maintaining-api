@@ -1,0 +1,113 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func fixture(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "src"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "tests"), 0o755)
+	os.WriteFile(filepath.Join(dir, "src", "app.py"), []byte(
+		"MODEL = \"gpt-4o-2024-08-06\"\nFALLBACK = \"claude-opus-4-5-20251101\"\nVOICE = \"tts-1\"\n# old: claude-sonnet-4-5-20250929\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "tests", "test_app.py"), []byte("X = \"gpt-4.1-mini-2025-04-14\"\n"), 0o644)
+	return dir
+}
+
+func TestScanFindsAndClassifies(t *testing.T) {
+	_, idx, err := loadFeed("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := scan(fixture(t), idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f) != 5 {
+		t.Fatalf("want 5 findings, got %d: %+v", len(f), f)
+	}
+}
+
+func TestFixOnlyAutoCodeConfig(t *testing.T) {
+	_, idx, _ := loadFeed("")
+	dir := fixture(t)
+	f, _ := scan(dir, idx)
+	diff, changed, err := applyFixes(dir, f, true)
+	if err != nil || changed != 1 || diff == "" {
+		t.Fatalf("changed=%d err=%v diff=%q", changed, err, diff)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "src", "app.py"))
+	s := string(b)
+	for _, want := range []string{"gpt-6-luna", "claude-opus-5-5", "tts-1", "claude-sonnet-4-5-20250929"} {
+		found := false
+		for _, line := range []string{s} {
+			if len(line) > 0 && contains(line, want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("missing %q in %q", want, s)
+		}
+	}
+	// Idempotent: second fix changes nothing in code/config.
+	f2, _ := scan(dir, idx)
+	_, changed2, _ := applyFixes(dir, f2, true)
+	if changed2 != 0 {
+		t.Fatalf("not idempotent: changed %d files second time", changed2)
+	}
+}
+
+func contains(s, sub string) bool {
+	return len(s) >= len(sub) && (func() bool {
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				return true
+			}
+		}
+		return false
+	})()
+}
+
+func TestProveGate(t *testing.T) {
+	_, idx, _ := loadFeed("")
+	dir := fixture(t)
+	// Passing tests -> PR verdict.
+	b, err := prove(dir, "true", idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Verdict != "PR" {
+		t.Fatalf("want PR, got %+v", b)
+	}
+	// No test command -> UNKNOWN -> issue only, never PR.
+	b2, _ := prove(dir, "", idx)
+	if b2.Verdict != "ISSUE_ONLY" {
+		t.Fatalf("want ISSUE_ONLY without tests, got %+v", b2)
+	}
+	// Failing tests -> issue only.
+	b3, _ := prove(dir, "false", idx)
+	if b3.Verdict != "ISSUE_ONLY" {
+		t.Fatalf("want ISSUE_ONLY on failing tests, got %+v", b3)
+	}
+	// Original tree untouched by prove.
+	orig, _ := os.ReadFile(filepath.Join(dir, "src", "app.py"))
+	if !contains(string(orig), "gpt-4o-2024-08-06") {
+		t.Fatal("prove modified the original tree")
+	}
+}
+
+func TestRenderPRHonesty(t *testing.T) {
+	_, idx, _ := loadFeed("")
+	dir := fixture(t)
+	b, _ := prove(dir, "true", idx)
+	if got := renderPR(b); !contains(got, "Title: fix:") || !contains(got, "tests_after: **PASS**") {
+		t.Fatalf("bad PR body:\n%s", got)
+	}
+	b2, _ := prove(dir, "", idx)
+	if got := renderPR(b2); !contains(got, "Title: issue:") || !contains(got, "No fix PR was opened") {
+		t.Fatalf("bad issue body:\n%s", got)
+	}
+}

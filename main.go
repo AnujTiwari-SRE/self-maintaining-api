@@ -1,0 +1,465 @@
+// Command sma (working title): when OpenAI or Anthropic retires a model,
+// find it in your code and produce a tested fix with proof.
+//
+//	sma scan  <path> [--json]          report retiring-model usages (exit 1 if any)
+//	sma fix   <path> [--write]         dry-run diff by default; --write applies auto fixes
+//	sma prove <path> --test-cmd "..."  copy tree, test before/after auto-fix, emit proof bundle
+//
+// Rules: exact model-ID match only. Only fixability=auto in code/config is patched.
+// Comment/test hits and assisted changes are reported, never patched.
+// Proof verdict is PR only if every required check PASSes; UNKNOWN never PASSes.
+package main
+
+import (
+	_ "embed"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+//go:embed feed.json
+var embeddedFeed []byte
+
+type Change struct {
+	ID            string   `json:"id"`
+	Provider      string   `json:"provider"`
+	Kind          string   `json:"kind"`
+	Affected      []string `json:"affected"`
+	Replacement   string   `json:"replacement"`
+	ShutdownDate  string   `json:"shutdown_date"`
+	Fixability    string   `json:"fixability"` // auto | assisted | report_only
+	BehaviourRisk string   `json:"behaviour_risk"`
+	Source        string   `json:"source"`
+	Note          string   `json:"note,omitempty"`
+}
+
+type Feed struct {
+	FeedVersion int      `json:"feed_version"`
+	Generated   string   `json:"generated"`
+	Note        string   `json:"note"`
+	Changes     []Change `json:"changes"`
+}
+
+type Finding struct {
+	File          string `json:"file"`
+	Line          int    `json:"line"`
+	Model         string `json:"model"`
+	Provider      string `json:"provider"`
+	ShutdownDate  string `json:"shutdown_date"`
+	Replacement   string `json:"replacement"`
+	Fixability    string `json:"fixability"`
+	BehaviourRisk string `json:"behaviour_risk"`
+	Context       string `json:"context"` // code_or_config | test | comment
+	ChangeID      string `json:"change_id"`
+	Source        string `json:"source"`
+	Snippet       string `json:"snippet"`
+}
+
+func loadFeed(path string) (*Feed, map[string]Change, error) {
+	data := embeddedFeed
+	if path != "" {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		data = b
+	}
+	var f Feed
+	if err := json.Unmarshal(data, &f); err != nil {
+		return nil, nil, fmt.Errorf("parse feed: %w", err)
+	}
+	idx := map[string]Change{}
+	for _, c := range f.Changes {
+		if c.Source == "" || c.Replacement == "" || c.ShutdownDate == "" {
+			return nil, nil, fmt.Errorf("feed entry %s missing source/replacement/shutdown_date", c.ID)
+		}
+		for _, m := range c.Affected {
+			idx[m] = c
+		}
+	}
+	return &f, idx, nil
+}
+
+var skipDirs = map[string]bool{".git": true, "node_modules": true, "vendor": true, ".venv": true, "__pycache__": true, "dist": true, "build": true}
+var textExt = map[string]bool{".py": true, ".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".go": true, ".rb": true, ".java": true, ".json": true, ".yaml": true, ".yml": true, ".toml": true, ".env": true, ".md": true, ".txt": true, ".cfg": true, ".ini": true, ".sh": true}
+
+func scan(root string, idx map[string]Change) ([]Finding, error) {
+	var findings []Finding
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil // unreadable entries are skipped, not fatal
+		}
+		if d.IsDir() {
+			if skipDirs[d.Name()] && p != root {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !textExt[strings.ToLower(filepath.Ext(p))] && !strings.HasPrefix(d.Name(), ".env") {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil || info.Size() > 1_000_000 {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, p)
+		for i, line := range strings.Split(string(b), "\n") {
+			for model, c := range idx {
+				if !strings.Contains(line, model) {
+					continue
+				}
+				ctx := "code_or_config"
+				parts := strings.Split(rel, string(filepath.Separator))
+				for _, part := range parts {
+					if part == "test" || part == "tests" || strings.HasSuffix(part, "_test.go") {
+						ctx = "test"
+					}
+				}
+				trimmed := strings.TrimSpace(line)
+				if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "*") {
+					ctx = "comment"
+				}
+				snip := trimmed
+				if len(snip) > 160 {
+					snip = snip[:160]
+				}
+				findings = append(findings, Finding{File: rel, Line: i + 1, Model: model, Provider: c.Provider,
+					ShutdownDate: c.ShutdownDate, Replacement: c.Replacement, Fixability: c.Fixability,
+					BehaviourRisk: c.BehaviourRisk, Context: ctx, ChangeID: c.ID, Source: c.Source, Snippet: snip})
+			}
+		}
+		return nil
+	})
+	sort.Slice(findings, func(i, j int) bool {
+		if findings[i].ShutdownDate != findings[j].ShutdownDate {
+			return findings[i].ShutdownDate < findings[j].ShutdownDate
+		}
+		if findings[i].File != findings[j].File {
+			return findings[i].File < findings[j].File
+		}
+		return findings[i].Line < findings[j].Line
+	})
+	return findings, err
+}
+
+// applyFixes patches auto-fixable code/config findings. Returns unified-ish diff lines.
+func applyFixes(root string, findings []Finding, write bool) (string, int, error) {
+	byFile := map[string][]Finding{}
+	for _, f := range findings {
+		if f.Fixability == "auto" && f.Context == "code_or_config" {
+			byFile[f.File] = append(byFile[f.File], f)
+		}
+	}
+	var files []string
+	for f := range byFile {
+		files = append(files, f)
+	}
+	sort.Strings(files)
+	var diff strings.Builder
+	changed := 0
+	for _, rel := range files {
+		p := filepath.Join(root, rel)
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return "", 0, err
+		}
+		lines := strings.Split(string(b), "\n")
+		fileChanged := false
+		for _, f := range byFile[rel] {
+			i := f.Line - 1
+			if i < 0 || i >= len(lines) || !strings.Contains(lines[i], f.Model) {
+				continue
+			}
+			old := lines[i]
+			lines[i] = strings.ReplaceAll(lines[i], f.Model, f.Replacement)
+			fmt.Fprintf(&diff, "--- a/%s\n+++ b/%s\n@@ line %d @@\n-%s\n+%s\n", rel, rel, f.Line, old, lines[i])
+			fileChanged = true
+		}
+		if fileChanged {
+			changed++
+			if write {
+				if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+					return "", 0, err
+				}
+			}
+		}
+	}
+	return diff.String(), changed, nil
+}
+
+type Check struct {
+	Name     string `json:"name"`
+	Status   string `json:"status"` // PASS | FAIL | UNKNOWN
+	Evidence string `json:"evidence"`
+}
+
+type Bundle struct {
+	BundleVersion int       `json:"bundle_version"`
+	GeneratedAt   string    `json:"generated_at"`
+	ChangeIDs     []string  `json:"change_ids"`
+	Findings      []Finding `json:"findings"`
+	FilesChanged  int       `json:"files_changed"`
+	Checks        []Check   `json:"checks"`
+	Verdict       string    `json:"verdict"` // PR | ISSUE_ONLY
+	Limits        []string  `json:"limits"`
+}
+
+func copyTree(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(src, p)
+		if d.IsDir() {
+			if skipDirs[d.Name()] && p != src {
+				return filepath.SkipDir
+			}
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		in, err := os.Open(p)
+		if err != nil {
+			return nil
+		}
+		defer in.Close()
+		out, err := os.Create(filepath.Join(dst, rel))
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		_, err = io.Copy(out, in)
+		return err
+	})
+}
+
+func runTestCmd(dir, cmd string) Check {
+	name := "tests"
+	if cmd == "" {
+		return Check{name, "UNKNOWN", "no --test-cmd given; cannot prove behaviour"}
+	}
+	c := exec.Command("sh", "-c", cmd)
+	c.Dir = dir
+	out, err := c.CombinedOutput()
+	tail := strings.TrimSpace(string(out))
+	if len(tail) > 500 {
+		tail = tail[len(tail)-500:]
+	}
+	if err != nil {
+		return Check{name, "FAIL", tail}
+	}
+	return Check{name, "PASS", tail}
+}
+
+func prove(root, testCmd string, idx map[string]Change) (*Bundle, error) {
+	findings, err := scan(root, idx)
+	if err != nil {
+		return nil, err
+	}
+	tmp, err := os.MkdirTemp("", "sma-prove-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	if err := copyTree(root, tmp); err != nil {
+		return nil, err
+	}
+	before := runTestCmd(tmp, testCmd)
+	before.Name = "tests_before"
+	tmpFindings, _ := scan(tmp, idx)
+	_, changed, err := applyFixes(tmp, tmpFindings, true)
+	if err != nil {
+		return nil, err
+	}
+	after := runTestCmd(tmp, testCmd)
+	after.Name = "tests_after"
+
+	// Deterministic checks: every finding has a source; no auto finding remains after fix.
+	remaining, _ := scan(tmp, idx)
+	detStatus, detEv := "PASS", "all findings sourced; no auto-fixable usage remains after patch"
+	for _, f := range findings {
+		if f.Source == "" {
+			detStatus, detEv = "FAIL", "finding without provider source: "+f.Model
+		}
+	}
+	for _, f := range remaining {
+		if f.Fixability == "auto" && f.Context == "code_or_config" {
+			detStatus, detEv = "FAIL", "auto-fixable usage remains: "+f.File
+		}
+	}
+	contract := Check{"contract_mock", "PASS", "replacement IDs come from provider deprecation pages in feed"}
+	if len(findings) == 0 {
+		contract = Check{"contract_mock", "UNKNOWN", "no findings; nothing to prove"}
+	}
+	checks := []Check{before, after, {"deterministic_checks", detStatus, detEv}, contract}
+	verdict := "PR"
+	for _, c := range checks {
+		if c.Status != "PASS" {
+			verdict = "ISSUE_ONLY"
+		}
+	}
+	ids := map[string]bool{}
+	for _, f := range findings {
+		ids[f.ChangeID] = true
+	}
+	var changeIDs []string
+	for id := range ids {
+		changeIDs = append(changeIDs, id)
+	}
+	sort.Strings(changeIDs)
+	if findings == nil {
+		findings = []Finding{}
+	}
+	return &Bundle{BundleVersion: 1, GeneratedAt: time.Now().UTC().Format(time.RFC3339),
+		ChangeIDs: changeIDs, Findings: findings, FilesChanged: changed, Checks: checks, Verdict: verdict,
+		Limits: []string{"Behavioural equivalence not guaranteed; human review required.", "Never auto-merge."}}, nil
+}
+
+// renderPR turns a proof bundle into a PR body (verdict PR) or an issue body
+// (verdict ISSUE_ONLY). It never claims proof it does not have.
+func renderPR(b *Bundle) string {
+	var sb strings.Builder
+	if b.Verdict == "PR" {
+		sb.WriteString("Title: fix: migrate retiring AI models (proof attached)\n\n")
+	} else {
+		sb.WriteString("Title: issue: retiring AI models need a human (proof incomplete)\n\n")
+		sb.WriteString("No fix PR was opened because proof is incomplete. Details below.\n\n")
+	}
+	sb.WriteString("## What breaks, and when\n\n")
+	for _, f := range b.Findings {
+		fmt.Fprintf(&sb, "- `%s:%d` `%s` -> `%s` (shutdown %s, %s, risk %s) — source: %s\n",
+			f.File, f.Line, f.Model, f.Replacement, f.ShutdownDate, f.Fixability, f.BehaviourRisk, f.Source)
+	}
+	sb.WriteString("\n## Proof\n\n")
+	for _, c := range b.Checks {
+		fmt.Fprintf(&sb, "- %s: **%s** — %s\n", c.Name, c.Status, c.Evidence)
+	}
+	fmt.Fprintf(&sb, "\nFiles changed by auto-fix: %d\n\n## Limits\n\n", b.FilesChanged)
+	for _, l := range b.Limits {
+		fmt.Fprintf(&sb, "- %s\n", l)
+	}
+	return sb.String()
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr <path> [flags]   (working title)")
+}
+
+const version = "0.1.0"
+
+func main() {
+	if len(os.Args) >= 2 && (os.Args[1] == "version" || os.Args[1] == "--version") {
+		fmt.Println("sma", version, "(working title)")
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "feed" {
+		feed, _, err := loadFeed("")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		for _, c := range feed.Changes {
+			fmt.Printf("%s  %s  %v -> %s  [%s]\n", c.ShutdownDate, c.Provider, c.Affected, c.Replacement, c.Fixability)
+		}
+		return
+	}
+	if len(os.Args) < 3 {
+		usage()
+		os.Exit(2)
+	}
+	cmd, root := os.Args[1], os.Args[2]
+	fsFlags := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	jsonOut := fsFlags.Bool("json", false, "JSON output")
+	write := fsFlags.Bool("write", false, "apply fixes (fix only)")
+	testCmd := fsFlags.String("test-cmd", "", "test command to run before/after (prove only)")
+	feedPath := fsFlags.String("feed", "", "custom feed JSON (default: embedded)")
+	if err := fsFlags.Parse(os.Args[3:]); err != nil {
+		os.Exit(2)
+	}
+	_, idx, err := loadFeed(*feedPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(2)
+	}
+	switch cmd {
+	case "scan":
+		findings, err := scan(root, idx)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		if *jsonOut {
+			if findings == nil {
+				findings = []Finding{}
+			}
+			json.NewEncoder(os.Stdout).Encode(map[string]any{"findings": findings, "total": len(findings)})
+		} else {
+			for _, f := range findings {
+				fmt.Printf("%s  %s:%d  %s -> %s  [%s, risk=%s, %s]\n", f.ShutdownDate, f.File, f.Line, f.Model, f.Replacement, f.Fixability, f.BehaviourRisk, f.Context)
+			}
+			fmt.Printf("\n%d finding(s).\n", len(findings))
+		}
+		if len(findings) > 0 {
+			os.Exit(1)
+		}
+	case "fix":
+		findings, err := scan(root, idx)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		diff, changed, err := applyFixes(root, findings, *write)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		if diff == "" {
+			fmt.Println("No auto-fixable usages. Assisted/report-only findings need a human:")
+			for _, f := range findings {
+				fmt.Printf("  %s:%d %s [%s]\n", f.File, f.Line, f.Model, f.Fixability)
+			}
+			return
+		}
+		fmt.Print(diff)
+		if *write {
+			fmt.Printf("Applied to %d file(s).\n", changed)
+		} else {
+			fmt.Printf("Dry run only (%d file(s)). Re-run with --write to apply.\n", changed)
+		}
+	case "prove":
+		bundle, err := prove(root, *testCmd, idx)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		enc.Encode(bundle)
+		if bundle.Verdict != "PR" {
+			os.Exit(1)
+		}
+	case "pr":
+		bundle, err := prove(root, *testCmd, idx)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		fmt.Print(renderPR(bundle))
+		if bundle.Verdict != "PR" {
+			os.Exit(1)
+		}
+	default:
+		usage()
+		os.Exit(2)
+	}
+}

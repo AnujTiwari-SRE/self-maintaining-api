@@ -1,0 +1,132 @@
+{
+  "changes": [
+    {
+      "affected": [
+        "gpt-4o-2024-08-06",
+        "gpt-4o-2024-11-20"
+      ],
+      "behaviour_risk": "medium",
+      "fixability": "auto",
+      "id": "openai-gpt-4o-2024-08-06-retire-2027-01-14",
+      "kind": "model_retirement",
+      "provider": "openai",
+      "replacement": "gpt-6-luna",
+      "shutdown_date": "2027-01-14",
+      "source": "https://developers.openai.com/api/docs/deprecations?ref=hackernoon.com"
+    },
+    {
+      "affected": [
+        "gpt-4o-mini-2024-07-18"
+      ],
+      "behaviour_risk": "medium",
+      "fixability": "auto",
+      "id": "openai-gpt-4o-mini-2024-07-18-retire-2027-01-14",
+      "kind": "model_retirement",
+      "provider": "openai",
+      "replacement": "gpt-6-luna",
+      "shutdown_date": "2027-01-14",
+      "source": "https://developers.openai.com/api/docs/deprecations?ref=hackernoon.com"
+    },
+    {
+      "affected": [
+        "gpt-4.1-2025-04-14",
+        "gpt-4.1-mini-2025-04-14"
+      ],
+      "behaviour_risk": "medium",
+      "fixability": "auto",
+      "id": "openai-gpt-4-1-retire-2027-01-14",
+      "kind": "model_retirement",
+      "provider": "openai",
+      "replacement": "gpt-6-luna",
+      "shutdown_date": "2027-01-14",
+      "source": "https://developers.openai.com/api/docs/deprecations?ref=hackernoon.com"
+    },
+    {
+      "affected": [
+        "tts-1",
+        "tts-1-hd"
+      ],
+      "behaviour_risk": "high",
+      "fixability": "assisted",
+      "id": "openai-tts-1-retire-2027-01-06",
+      "kind": "model_retirement",
+      "note": "Different API shape likely. Report + migration guide only in v1, no auto PR.",
+      "provider": "openai",
+      "replacement": "gpt-realtime-2.1-mini",
+      "shutdown_date": "2027-01-06",
+      "source": "https://developers.openai.com/api/docs/deprecations?ref=hackernoon.com"
+    },
+    {
+      "affected": [
+        "claude-opus-4-5-20251101"
+      ],
+      "behaviour_risk": "medium",
+      "fixability": "auto",
+      "id": "anthropic-claude-opus-4-5-retire-2027-01-22",
+      "kind": "model_retirement",
+      "provider": "anthropic",
+      "replacement": "claude-opus-5-5",
+      "shutdown_date": "2027-01-22",
+      "source": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+    },
+    {
+      "affected": [
+        "claude-sonnet-4-5-20250929"
+      ],
+      "behaviour_risk": "medium",
+      "fixability": "auto",
+      "id": "anthropic-claude-sonnet-4-5-retired-2026-11-30",
+      "kind": "model_retirement",
+      "note": "Already retired on Claude API at feed creation. Urgent finding.",
+      "provider": "anthropic",
+      "replacement": "claude-sonnet-5-5",
+      "shutdown_date": "2026-11-30",
+      "source": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+    },
+    {
+      "id": "openai-gpt-realtime-retire-2027-01-20",
+      "provider": "openai",
+      "kind": "model_retirement",
+      "affected": [
+        "gpt-realtime-2025-08-28"
+      ],
+      "replacement": "gpt-realtime-2.1",
+      "shutdown_date": "2027-01-20",
+      "fixability": "assisted",
+      "behaviour_risk": "high",
+      "source": "https://developers.openai.com/api/docs/deprecations?ref=hackernoon.com",
+      "note": "Realtime API shape may differ; report only in v1."
+    },
+    {
+      "id": "openai-whisper-1-retire-2027-02-26",
+      "provider": "openai",
+      "kind": "model_retirement",
+      "affected": [
+        "whisper-1"
+      ],
+      "replacement": "gpt-transcribe",
+      "shutdown_date": "2027-02-26",
+      "fixability": "assisted",
+      "behaviour_risk": "high",
+      "source": "https://developers.openai.com/api/docs/deprecations?ref=hackernoon.com",
+      "note": "Transcription endpoint changes likely; report only in v1."
+    },
+    {
+      "id": "anthropic-claude-3-7-sonnet-retired-2026-02-19",
+      "provider": "anthropic",
+      "kind": "model_retirement",
+      "affected": [
+        "claude-3-7-sonnet-20250219"
+      ],
+      "replacement": "claude-sonnet-5-5",
+      "shutdown_date": "2026-02-19",
+      "fixability": "auto",
+      "behaviour_risk": "high",
+      "source": "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+      "note": "Already retired; urgent finding, behaviour jump is large."
+    }
+  ],
+  "feed_version": 1,
+  "generated": "2026-12-21",
+  "note": "Hand-curated from provider deprecation pages. Every entry needs a source URL and a human check before it can open a PR. UNKNOWN replacement = report only, never a fix PR."
+}

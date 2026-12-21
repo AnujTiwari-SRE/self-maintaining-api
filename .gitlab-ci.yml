@@ -1,0 +1,7 @@
+test:
+  image: golang:1.24
+  script:
+    - test -z "$(gofmt -l .)"
+    - go vet ./...
+    - go test ./...
+    - go build -o sma .

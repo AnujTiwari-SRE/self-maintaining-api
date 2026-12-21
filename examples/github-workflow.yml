@@ -1,0 +1,17 @@
+# Example: weekly retiring-model scan. Copy to .github/workflows/model-retirements.yml
+# Opens no PR by itself in v0.1; fails the job with findings so a human sees them.
+name: model-retirements
+on:
+  schedule:
+    - cron: "0 9 * * 1" # Mondays 09:00 UTC
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # TODO(release): replace with the published sma binary download + checksum.
+      - name: Scan for retiring AI models
+        run: ./sma scan .

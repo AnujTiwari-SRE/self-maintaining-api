@@ -57,7 +57,7 @@ type Finding struct {
 	Replacement   string `json:"replacement"`
 	Fixability    string `json:"fixability"`
 	BehaviourRisk string `json:"behaviour_risk"`
-	Context       string `json:"context"` // code_or_config | test | comment
+	Context       string `json:"context"` // code_or_config | test | comment | catalog | docs
 	ChangeID      string `json:"change_id"`
 	Source        string `json:"source"`
 	Snippet       string `json:"snippet"`
@@ -115,6 +115,12 @@ func scan(root string, idx map[string]Change) ([]Finding, error) {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, p)
+		distinct := 0
+		for model := range idx {
+			if strings.Contains(string(b), model) {
+				distinct++
+			}
+		}
 		for i, line := range strings.Split(string(b), "\n") {
 			for model, c := range idx {
 				if !strings.Contains(line, model) {
@@ -130,6 +136,20 @@ func scan(root string, idx map[string]Change) ([]Finding, error) {
 				trimmed := strings.TrimSpace(line)
 				if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "*") {
 					ctx = "comment"
+				}
+				if ctx == "code_or_config" {
+					lowerRel := strings.ToLower(rel)
+					lowerLine := strings.ToLower(line)
+					catalogPath := strings.Contains(lowerRel, "pricing") || strings.Contains(lowerRel, "catalog") ||
+						strings.Contains(lowerRel, "registry") || strings.Contains(lowerRel, "model_list") ||
+						strings.Contains(lowerRel, "models.json") || strings.Contains(lowerRel, "rates")
+					catalogLine := strings.Contains(lowerLine, "price") || strings.Contains(lowerLine, "cost") ||
+						strings.Contains(lowerLine, "per_1k") || strings.Contains(lowerLine, "per_million")
+					if catalogPath || catalogLine || distinct >= 6 {
+						ctx = "catalog" // model lists/pricing tables: report, never patch
+					} else if strings.HasSuffix(lowerRel, ".md") || strings.HasSuffix(lowerRel, ".rst") || strings.HasSuffix(lowerRel, ".txt") {
+						ctx = "docs" // documentation: report, never patch
+					}
 				}
 				snip := trimmed
 				if len(snip) > 160 {
@@ -355,7 +375,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr <path> [flags]   (working title)")
 }
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 func main() {
 	if len(os.Args) >= 2 && (os.Args[1] == "version" || os.Args[1] == "--version") {

@@ -1,4 +1,6 @@
 # Changelog
+## v0.3.0 — 2026-12-21
+`sma open-pr`: proof-gated branch/commit/push + `gh pr create`; dry-run by default, `--yes` executes, non-PASS opens nothing.
 ## v0.2.0 — 2026-12-21
 Catalog/pricing/model-list and docs hits are classified `catalog`/`docs`: reported, never patched. Only real code/config call sites are auto-fixed.
 ## v0.1.0 — 2026-12-21

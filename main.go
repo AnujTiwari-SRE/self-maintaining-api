@@ -372,10 +372,10 @@ func renderPR(b *Bundle) string {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr <path> [flags]   (working title)")
+	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr <path> [flags]   (working title)")
 }
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 func main() {
 	if len(os.Args) >= 2 && (os.Args[1] == "version" || os.Args[1] == "--version") {
@@ -403,6 +403,7 @@ func main() {
 	write := fsFlags.Bool("write", false, "apply fixes (fix only)")
 	testCmd := fsFlags.String("test-cmd", "", "test command to run before/after (prove only)")
 	feedPath := fsFlags.String("feed", "", "custom feed JSON (default: embedded)")
+	yes := fsFlags.Bool("yes", false, "actually branch/commit/push/open PR (open-pr only)")
 	if err := fsFlags.Parse(os.Args[3:]); err != nil {
 		os.Exit(2)
 	}
@@ -477,6 +478,49 @@ func main() {
 		fmt.Print(renderPR(bundle))
 		if bundle.Verdict != "PR" {
 			os.Exit(1)
+		}
+	case "open-pr":
+		bundle, err := prove(root, *testCmd, idx)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		if bundle.Verdict != "PR" {
+			fmt.Print(renderPR(bundle))
+			fmt.Println("Proof gate did not PASS: no branch, no PR. Issue only.")
+			os.Exit(1)
+		}
+		branch := "sma/model-retirement-fix"
+		body := renderPR(bundle)
+		if !*yes {
+			fmt.Printf("Dry run. Would: git checkout -b %s; sma fix --write; git commit; git push -u origin %s; gh pr create\n\n%s", branch, branch, body)
+			return
+		}
+		run := func(name string, args ...string) error {
+			c := exec.Command(name, args...)
+			c.Dir = root
+			c.Stdout, c.Stderr = os.Stdout, os.Stderr
+			return c.Run()
+		}
+		findings, _ := scan(root, idx)
+		if err := run("git", "checkout", "-b", branch); err != nil {
+			fmt.Fprintln(os.Stderr, "git branch:", err)
+			os.Exit(2)
+		}
+		if _, _, err := applyFixes(root, findings, true); err != nil {
+			fmt.Fprintln(os.Stderr, "fix:", err)
+			os.Exit(2)
+		}
+		bodyFile := filepath.Join(os.TempDir(), "sma-pr-body.md")
+		os.WriteFile(bodyFile, []byte(body), 0o644)
+		steps := [][]string{{"git", "add", "-A"}, {"git", "commit", "-m", "fix: replace retiring AI models (proof-carrying)"},
+			{"git", "push", "-u", "origin", branch},
+			{"gh", "pr", "create", "--title", "fix: replace retiring AI models", "--body-file", bodyFile}}
+		for _, st := range steps {
+			if err := run(st[0], st[1:]...); err != nil {
+				fmt.Fprintln(os.Stderr, st[0], st[1], ":", err)
+				os.Exit(2)
+			}
 		}
 	default:
 		usage()

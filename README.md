@@ -22,6 +22,8 @@ sma fix .                   # dry-run diff; only auto-fixable code/config
 sma fix . --write
 sma prove . --test-cmd "go test ./..."   # tests before/after in a temp copy; proof bundle JSON
 sma pr . --test-cmd "..."   # PR title/body if proof PASSes, else honest issue body
+sma open-pr . --test-cmd "..."        # dry-run plan
+sma open-pr . --test-cmd "..." --yes  # branch, fix, commit, push, gh pr create (proof PASS only)
 ```
 
 ## Trust rules
@@ -34,7 +36,7 @@ sma pr . --test-cmd "..."   # PR title/body if proof PASSes, else honest issue b
 - No telemetry, no network calls, no secrets in proof bundles.
 
 ## Status
-v0.2.0: scanner, fixer, proof gate and PR renderer. Hosted GitHub App and
+v0.3.0: scanner, fixer, proof gate and PR renderer. Hosted GitHub App and
 GitLab MR flow are next. Design partners welcome — open an issue.
 
 ## Licence

@@ -111,3 +111,33 @@ func TestRenderPRHonesty(t *testing.T) {
 		t.Fatalf("bad issue body:\n%s", got)
 	}
 }
+
+func TestCatalogAndDocsNeverPatched(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "src"), 0o755)
+	os.WriteFile(filepath.Join(dir, "src", "pricing.json"),
+		[]byte("{\"gpt-4o-2024-08-06\": {\"input_price\": 2.5}}\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "README.md"),
+		[]byte("We use gpt-4o-2024-08-06 today.\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "src", "app.py"),
+		[]byte("MODEL = \"gpt-4o-2024-08-06\"\n"), 0o644)
+	_, idx, err := loadFeed("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings, err := scan(dir, idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := map[string]string{}
+	for _, f := range findings {
+		ctx[f.File] = f.Context
+	}
+	if ctx["src/pricing.json"] != "catalog" || ctx["README.md"] != "docs" || ctx["src/app.py"] != "code_or_config" {
+		t.Fatalf("contexts = %v", ctx)
+	}
+	_, n, err := applyFixes(dir, findings, true)
+	if err != nil || n != 1 {
+		t.Fatalf("patched %d err %v, want 1", n, err)
+	}
+}

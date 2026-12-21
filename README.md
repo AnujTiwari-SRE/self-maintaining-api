@@ -27,14 +27,14 @@ sma pr . --test-cmd "..."   # PR title/body if proof PASSes, else honest issue b
 ## Trust rules
 - Exact model-ID match only. Every feed entry carries its provider source.
 - Only `fixability=auto` in code/config is patched. Comments, tests and
-  high-risk changes are reported, never patched.
+  high-risk changes, catalog/pricing tables and docs are reported, never patched.
 - A fix PR is proposed only when every required check PASSes.
   Any FAIL or UNKNOWN means issue-only. UNKNOWN never PASSes.
 - Never auto-merge. Behavioural equivalence is not guaranteed; a human reviews.
 - No telemetry, no network calls, no secrets in proof bundles.
 
 ## Status
-v0.1.0: scanner, fixer, proof gate and PR renderer. Hosted GitHub App and
+v0.2.0: scanner, fixer, proof gate and PR renderer. Hosted GitHub App and
 GitLab MR flow are next. Design partners welcome — open an issue.
 
 ## Licence

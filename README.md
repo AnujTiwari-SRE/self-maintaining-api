@@ -24,6 +24,9 @@ sma prove . --test-cmd "go test ./..."   # tests before/after in a temp copy; pr
 sma pr . --test-cmd "..."   # PR title/body if proof PASSes, else honest issue body
 sma open-pr . --test-cmd "..."        # dry-run plan
 sma open-pr . --test-cmd "..." --yes  # branch, fix, commit, push, gh pr create (proof PASS only)
+sma open-mr . --yes                   # GitLab twin (glab mr create)
+sma scan . --sarif                    # SARIF for GitHub code scanning
+# .sma.json: {"test_cmd": "go test ./..."}  # then prove/open-pr need no --test-cmd
 ```
 
 ## Trust rules
@@ -36,7 +39,7 @@ sma open-pr . --test-cmd "..." --yes  # branch, fix, commit, push, gh pr create 
 - No telemetry, no network calls, no secrets in proof bundles.
 
 ## Status
-v0.3.0: scanner, fixer, proof gate and PR renderer. Hosted GitHub App and
+v0.4.0: scanner, fixer, proof gate and PR renderer. Hosted GitHub App and
 GitLab MR flow are next. Design partners welcome — open an issue.
 
 ## Licence

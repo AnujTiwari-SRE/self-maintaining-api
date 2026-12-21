@@ -372,10 +372,10 @@ func renderPR(b *Bundle) string {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr <path> [flags]   (working title)")
+	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr|open-mr <path> [flags]   (working title)")
 }
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 func main() {
 	if len(os.Args) >= 2 && (os.Args[1] == "version" || os.Args[1] == "--version") {
@@ -400,12 +400,23 @@ func main() {
 	cmd, root := os.Args[1], os.Args[2]
 	fsFlags := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	jsonOut := fsFlags.Bool("json", false, "JSON output")
+	sarifOut := fsFlags.Bool("sarif", false, "SARIF output (scan only)")
 	write := fsFlags.Bool("write", false, "apply fixes (fix only)")
 	testCmd := fsFlags.String("test-cmd", "", "test command to run before/after (prove only)")
 	feedPath := fsFlags.String("feed", "", "custom feed JSON (default: embedded)")
 	yes := fsFlags.Bool("yes", false, "actually branch/commit/push/open PR (open-pr only)")
 	if err := fsFlags.Parse(os.Args[3:]); err != nil {
 		os.Exit(2)
+	}
+	if *testCmd == "" {
+		if b, err := os.ReadFile(filepath.Join(root, ".sma.json")); err == nil {
+			var cfg struct {
+				TestCmd string `json:"test_cmd"`
+			}
+			if json.Unmarshal(b, &cfg) == nil {
+				*testCmd = cfg.TestCmd
+			}
+		}
 	}
 	_, idx, err := loadFeed(*feedPath)
 	if err != nil {
@@ -419,7 +430,20 @@ func main() {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(2)
 		}
-		if *jsonOut {
+		if *sarifOut {
+			results := []map[string]any{}
+			for _, f := range findings {
+				results = append(results, map[string]any{
+					"ruleId": f.ChangeID, "level": "warning",
+					"message": map[string]any{"text": f.Model + " retires " + f.ShutdownDate + "; replacement " + f.Replacement + " [" + f.Context + "]"},
+					"locations": []map[string]any{{"physicalLocation": map[string]any{
+						"artifactLocation": map[string]any{"uri": f.File},
+						"region":           map[string]any{"startLine": f.Line}}}}})
+			}
+			json.NewEncoder(os.Stdout).Encode(map[string]any{"version": "2.1.0",
+				"$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+				"runs":    []map[string]any{{"tool": map[string]any{"driver": map[string]any{"name": "sma", "version": version}}, "results": results}}})
+		} else if *jsonOut {
 			if findings == nil {
 				findings = []Finding{}
 			}
@@ -479,7 +503,7 @@ func main() {
 		if bundle.Verdict != "PR" {
 			os.Exit(1)
 		}
-	case "open-pr":
+	case "open-pr", "open-mr":
 		bundle, err := prove(root, *testCmd, idx)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
@@ -493,7 +517,11 @@ func main() {
 		branch := "sma/model-retirement-fix"
 		body := renderPR(bundle)
 		if !*yes {
-			fmt.Printf("Dry run. Would: git checkout -b %s; sma fix --write; git commit; git push -u origin %s; gh pr create\n\n%s", branch, branch, body)
+			tool := "gh pr create"
+			if cmd == "open-mr" {
+				tool = "glab mr create"
+			}
+			fmt.Printf("Dry run. Would: git checkout -b %s; sma fix --write; git commit; git push -u origin %s; %s\n\n%s", branch, branch, tool, body)
 			return
 		}
 		run := func(name string, args ...string) error {
@@ -513,9 +541,12 @@ func main() {
 		}
 		bodyFile := filepath.Join(os.TempDir(), "sma-pr-body.md")
 		os.WriteFile(bodyFile, []byte(body), 0o644)
+		create := []string{"gh", "pr", "create", "--title", "fix: replace retiring AI models", "--body-file", bodyFile}
+		if cmd == "open-mr" {
+			create = []string{"glab", "mr", "create", "--title", "fix: replace retiring AI models", "--description", body, "--source-branch", branch, "--yes"}
+		}
 		steps := [][]string{{"git", "add", "-A"}, {"git", "commit", "-m", "fix: replace retiring AI models (proof-carrying)"},
-			{"git", "push", "-u", "origin", branch},
-			{"gh", "pr", "create", "--title", "fix: replace retiring AI models", "--body-file", bodyFile}}
+			{"git", "push", "-u", "origin", branch}, create}
 		for _, st := range steps {
 			if err := run(st[0], st[1:]...); err != nil {
 				fmt.Fprintln(os.Stderr, st[0], st[1], ":", err)

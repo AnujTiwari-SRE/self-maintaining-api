@@ -1,4 +1,6 @@
 # Changelog
+## v0.4.0 — 2026-12-21
+`sma open-mr` (GitLab, glab), `sma scan --sarif` for code-scanning, `.sma.json` config (`test_cmd`) so prove/open-pr need no flags.
 ## v0.3.0 — 2026-12-21
 `sma open-pr`: proof-gated branch/commit/push + `gh pr create`; dry-run by default, `--yes` executes, non-PASS opens nothing.
 ## v0.2.0 — 2026-12-21

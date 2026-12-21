@@ -1,4 +1,6 @@
 # Changelog
+## v0.5.0 — 2026-12-21
+`sma serve` GitHub App webhook server (HMAC verified, healthz), GITHUB-APP.md setup, install.sh with checksum verification.
 ## v0.4.0 — 2026-12-21
 `sma open-mr` (GitLab, glab), `sma scan --sarif` for code-scanning, `.sma.json` config (`test_cmd`) so prove/open-pr need no flags.
 ## v0.3.0 — 2026-12-21

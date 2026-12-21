@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -139,5 +142,18 @@ func TestCatalogAndDocsNeverPatched(t *testing.T) {
 	_, n, err := applyFixes(dir, findings, true)
 	if err != nil || n != 1 {
 		t.Fatalf("patched %d err %v, want 1", n, err)
+	}
+}
+
+func TestVerifySignature(t *testing.T) {
+	body := []byte(`{"action":"created"}`)
+	mac := hmac.New(sha256.New, []byte("s3cret"))
+	mac.Write(body)
+	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	if !verifySignature("s3cret", body, sig) {
+		t.Fatal("valid signature rejected")
+	}
+	if verifySignature("wrong", body, sig) || verifySignature("", body, sig) || verifySignature("s3cret", body, "") {
+		t.Fatal("invalid signature accepted")
 	}
 }

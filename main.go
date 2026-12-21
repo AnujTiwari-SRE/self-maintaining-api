@@ -11,12 +11,16 @@
 package main
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -375,7 +379,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr|open-mr <path> [flags]   (working title)")
 }
 
-const version = "0.4.0"
+const version = "0.5.0"
 
 func main() {
 	if len(os.Args) >= 2 && (os.Args[1] == "version" || os.Args[1] == "--version") {
@@ -391,6 +395,10 @@ func main() {
 		for _, c := range feed.Changes {
 			fmt.Printf("%s  %s  %v -> %s  [%s]\n", c.ShutdownDate, c.Provider, c.Affected, c.Replacement, c.Fixability)
 		}
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "serve" {
+		serve()
 		return
 	}
 	if len(os.Args) < 3 {
@@ -555,6 +563,62 @@ func main() {
 		}
 	default:
 		usage()
+		os.Exit(2)
+	}
+}
+
+// --- GitHub App webhook server (sma serve) ---
+// Env: SMA_WEBHOOK_SECRET (required), SMA_ADDR (default :8790).
+// Verifies X-Hub-Signature-256, logs installation/push events, never auto-merges.
+// Full hosted flow (clone, prove, open PR with installation token) plugs in here.
+
+func verifySignature(secret string, body []byte, header string) bool {
+	if secret == "" || !strings.HasPrefix(header, "sha256=") {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	expected := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	return hmac.Equal([]byte(expected), []byte(header))
+}
+
+func serve() {
+	secret := os.Getenv("SMA_WEBHOOK_SECRET")
+	if secret == "" {
+		fmt.Fprintln(os.Stderr, "SMA_WEBHOOK_SECRET is required")
+		os.Exit(2)
+	}
+	addr := os.Getenv("SMA_ADDR")
+	if addr == "" {
+		addr = ":8790"
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("ok\n"))
+	})
+	mux.HandleFunc("/webhook", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if !verifySignature(secret, body, r.Header.Get("X-Hub-Signature-256")) {
+			http.Error(w, "bad signature", http.StatusUnauthorized)
+			return
+		}
+		event := r.Header.Get("X-GitHub-Event")
+		var payload struct {
+			Action       string `json:"action"`
+			Installation struct {
+				ID int64 `json:"id"`
+			} `json:"installation"`
+			Repository struct {
+				FullName string `json:"full_name"`
+			} `json:"repository"`
+		}
+		json.Unmarshal(body, &payload)
+		fmt.Printf("event=%s action=%s repo=%s installation=%d\n", event, payload.Action, payload.Repository.FullName, payload.Installation.ID)
+		w.Write([]byte("accepted\n"))
+	})
+	fmt.Println("sma serve listening on", addr)
+	if err := http.ListenAndServe(addr, mux); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
 }

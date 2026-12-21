@@ -39,8 +39,7 @@ sma scan . --sarif                    # SARIF for GitHub code scanning
 - No telemetry, no network calls, no secrets in proof bundles.
 
 ## Status
-v0.4.0: scanner, fixer, proof gate and PR renderer. Hosted GitHub App and
-GitLab MR flow are next. Design partners welcome — open an issue.
+v0.5.0: scanner, fixer, proof gate and PR renderer. GitLab MR flow shipped; hosted GitHub App webhook intake shipped (see GITHUB-APP.md), clone-prove-PR hosted step next. Design partners welcome — open an issue.
 
 ## Licence
 Apache-2.0. Built by Ciago Technologies.

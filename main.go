@@ -268,6 +268,9 @@ func copyTree(src, dst string) error {
 			return err
 		}
 		defer out.Close()
+		if info, err := d.Info(); err == nil {
+			out.Chmod(info.Mode().Perm())
+		}
 		_, err = io.Copy(out, in)
 		return err
 	})
@@ -385,7 +388,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr|open-mr <path> [flags]   (working title)")
 }
 
-const version = "0.6.0"
+const version = "0.6.1"
 
 func main() {
 	if len(os.Args) >= 2 && (os.Args[1] == "version" || os.Args[1] == "--version") {

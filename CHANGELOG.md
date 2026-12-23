@@ -1,4 +1,6 @@
 # Changelog
+## v0.6.1 — 2026-12-23
+Fix: prove copy now preserves executable bit, so ./test.sh style test commands run in the proof sandbox.
 ## v0.6.0 — 2026-12-23
 GitHub App registered (self-maintaining-api-ciago, ID 6358882, least-privilege). App JWT (RS256) signing built + tested for installation-token flow.
 ## v0.5.0 — 2026-12-21

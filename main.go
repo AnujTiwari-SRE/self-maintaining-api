@@ -388,7 +388,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr|open-mr <path> [flags]   (working title)")
 }
 
-const version = "0.6.1"
+const version = "0.7.0"
 
 func main() {
 	if len(os.Args) >= 2 && (os.Args[1] == "version" || os.Args[1] == "--version") {
@@ -661,4 +661,38 @@ func appJWT(appID string, keyPEM []byte, now time.Time) (string, error) {
 		return "", err
 	}
 	return signing + "." + b64(sig), nil
+}
+
+// installationToken exchanges an App JWT for a short-lived installation token.
+func installationToken(apiBase, jwt string, installationID int64) (string, error) {
+	url := fmt.Sprintf("%s/app/installations/%d/access_tokens", apiBase, installationID)
+	req, err := http.NewRequest("POST", url, strings.NewReader("{}"))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+jwt)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 201 {
+		return "", fmt.Errorf("installation token: HTTP %d", resp.StatusCode)
+	}
+	var out struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return "", err
+	}
+	if out.Token == "" {
+		return "", fmt.Errorf("installation token: empty")
+	}
+	return out.Token, nil
+}
+
+// cloneURL embeds the installation token for git clone/push. Never log this.
+func cloneURL(fullName, token string) string {
+	return fmt.Sprintf("https://x-access-token:%s@github.com/%s.git", token, fullName)
 }

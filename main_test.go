@@ -8,6 +8,8 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,5 +181,24 @@ func TestAppJWT(t *testing.T) {
 	}
 	if _, err := appJWT("6358882", []byte("not a key"), time.Now()); err == nil {
 		t.Fatal("bad key accepted")
+	}
+}
+
+func TestInstallationToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer testjwt" {
+			w.WriteHeader(401)
+			return
+		}
+		w.WriteHeader(201)
+		w.Write([]byte(`{"token":"ghs_test123"}`))
+	}))
+	defer srv.Close()
+	tok, err := installationToken(srv.URL, "testjwt", 123)
+	if err != nil || tok != "ghs_test123" {
+		t.Fatalf("tok=%q err=%v", tok, err)
+	}
+	if _, err := installationToken(srv.URL, "wrong", 123); err == nil {
+		t.Fatal("bad jwt accepted")
 	}
 }

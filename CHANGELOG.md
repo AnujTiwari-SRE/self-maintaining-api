@@ -1,4 +1,6 @@
 # Changelog
+## v0.7.0 — 2026-12-23
+Installation-token exchange built + tested (mock GitHub API). Signed webhook delivery proven locally (installation + push, HTTP 200; unsigned 401).
 ## v0.6.1 — 2026-12-23
 Fix: prove copy now preserves executable bit, so ./test.sh style test commands run in the proof sandbox.
 ## v0.6.0 — 2026-12-23

@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo-256.png" width="160" alt="Self-Maintaining APIs logo"></p>
+
 # Self-Maintaining APIs (working title)
 
 **When OpenAI or Anthropic retires a model, find it in your code and open a tested fix PR.**

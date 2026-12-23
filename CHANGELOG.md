@@ -1,4 +1,6 @@
 # Changelog
+## v0.6.0 — 2026-12-23
+GitHub App registered (self-maintaining-api-ciago, ID 6358882, least-privilege). App JWT (RS256) signing built + tested for installation-token flow.
 ## v0.5.0 — 2026-12-21
 `sma serve` GitHub App webhook server (HMAC verified, healthz), GITHUB-APP.md setup, install.sh with checksum verification.
 ## v0.4.0 — 2026-12-21

@@ -2,11 +2,17 @@ package main
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
+	"encoding/pem"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func fixture(t *testing.T) string {
@@ -155,5 +161,23 @@ func TestVerifySignature(t *testing.T) {
 	}
 	if verifySignature("wrong", body, sig) || verifySignature("", body, sig) || verifySignature("s3cret", body, "") {
 		t.Fatal("invalid signature accepted")
+	}
+}
+
+func TestAppJWT(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	jwt, err := appJWT("6358882", pemBytes, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(jwt, ".") != 2 {
+		t.Fatalf("bad jwt shape: %s", jwt)
+	}
+	if _, err := appJWT("6358882", []byte("not a key"), time.Now()); err == nil {
+		t.Fatal("bad key accepted")
 	}
 }

@@ -1,4 +1,6 @@
 # Changelog
+## v0.11.0 — 2026-12-25
+Transform library: replace, rename_field, remove_field. Slack provider (assisted).
 ## v0.10.0 — 2026-12-25
 MCP server (`sma mcp`, scan/baseline/feed tools for coding agents), digest command (quiet when clear).
 ## v0.9.0 — 2026-12-25

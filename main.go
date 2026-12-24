@@ -50,6 +50,7 @@ type Change struct {
 	BehaviourRisk string   `json:"behaviour_risk"`
 	Source        string   `json:"source"`
 	Note          string   `json:"note,omitempty"`
+	Transform     string   `json:"transform,omitempty"` // replace | rename_field | remove_field
 }
 
 type Feed struct {
@@ -72,6 +73,7 @@ type Finding struct {
 	ChangeID      string `json:"change_id"`
 	Source        string `json:"source"`
 	Snippet       string `json:"snippet"`
+	Transform     string `json:"transform,omitempty"`
 }
 
 func loadFeed(path string) (*Feed, map[string]Change, error) {
@@ -168,7 +170,7 @@ func scan(root string, idx map[string]Change) ([]Finding, error) {
 				}
 				findings = append(findings, Finding{File: rel, Line: i + 1, Model: model, Provider: c.Provider,
 					ShutdownDate: c.ShutdownDate, Replacement: c.Replacement, Fixability: c.Fixability,
-					BehaviourRisk: c.BehaviourRisk, Context: ctx, ChangeID: c.ID, Source: c.Source, Snippet: snip})
+					BehaviourRisk: c.BehaviourRisk, Context: ctx, ChangeID: c.ID, Source: c.Source, Snippet: snip, Transform: c.Transform})
 			}
 		}
 		return nil
@@ -214,7 +216,11 @@ func applyFixes(root string, findings []Finding, write bool) (string, int, error
 				continue
 			}
 			old := lines[i]
-			lines[i] = strings.ReplaceAll(lines[i], f.Model, f.Replacement)
+			if f.Transform == "remove_field" {
+				lines[i] = ""
+			} else {
+				lines[i] = strings.ReplaceAll(lines[i], f.Model, f.Replacement)
+			}
 			fmt.Fprintf(&diff, "--- a/%s\n+++ b/%s\n@@ line %d @@\n-%s\n+%s\n", rel, rel, f.Line, old, lines[i])
 			fileChanged = true
 		}
@@ -389,7 +395,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr|open-mr <path> [flags]   (working title)")
 }
 
-const version = "0.10.0"
+const version = "0.11.0"
 
 type smaConfig struct {
 	TestCmd         string   `json:"test_cmd"`

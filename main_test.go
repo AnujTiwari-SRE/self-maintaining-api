@@ -215,3 +215,16 @@ func TestBaselineAndIgnoresAndRedaction(t *testing.T) {
 		t.Fatalf("secret not redacted: %s", got)
 	}
 }
+
+func TestRemoveFieldTransform(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.json"), []byte("{\n  \"old_field\": 1,\n  \"keep\": 2\n}\n"), 0o644)
+	f := []Finding{{File: "a.json", Line: 2, Model: "old_field", Replacement: "", Fixability: "auto", Context: "code_or_config", Transform: "remove_field"}}
+	if _, n, err := applyFixes(dir, f, true); err != nil || n != 1 {
+		t.Fatalf("remove_field failed n=%d err=%v", n, err)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "a.json"))
+	if strings.Contains(string(b), "old_field") || !strings.Contains(string(b), "keep") {
+		t.Fatalf("bad result: %s", b)
+	}
+}

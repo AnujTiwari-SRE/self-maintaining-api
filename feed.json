@@ -163,7 +163,8 @@
       "provider": "stripe",
       "replacement": "allowed_payment_method_types",
       "shutdown_date": "2026-09-30",
-      "source": "https://docs.stripe.com/changelog/endive"
+      "source": "https://docs.stripe.com/changelog/endive",
+      "transform": "rename_field"
     },
     {
       "affected": [
@@ -178,6 +179,20 @@
       "replacement": "Bulk Messaging API",
       "shutdown_date": "2027-10-31",
       "source": "https://www.twilio.com/en-us/changelog"
+    },
+    {
+      "affected": [
+        "slack.com/api/"
+      ],
+      "behaviour_risk": "high",
+      "fixability": "assisted",
+      "id": "slack-web-api-get-body-2027-02-17",
+      "kind": "breaking_change",
+      "provider": "slack",
+      "replacement": "query parameters, no GET body",
+      "shutdown_date": "2027-02-17",
+      "source": "https://api.slack.com/changelog",
+      "note": "GET/HEAD with body returns 400 from 2027-02-17; check call sites manually"
     }
   ],
   "feed_version": 1,

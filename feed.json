@@ -124,6 +124,60 @@
       "behaviour_risk": "high",
       "source": "https://platform.claude.com/docs/en/about-claude/model-deprecations",
       "note": "Already retired; urgent finding, behaviour jump is large."
+    },
+    {
+      "affected": [
+        "ubuntu-22.04",
+        "ubuntu-22.04-arm"
+      ],
+      "behaviour_risk": "medium",
+      "fixability": "auto",
+      "id": "github-ubuntu-2204-retire-2027-04-17",
+      "kind": "runner_retirement",
+      "provider": "github",
+      "replacement": "ubuntu-24.04",
+      "shutdown_date": "2027-04-17",
+      "source": "https://github.com/actions/runner-images/issues/14254"
+    },
+    {
+      "affected": [
+        "macos-14"
+      ],
+      "behaviour_risk": "medium",
+      "fixability": "auto",
+      "id": "github-macos-14-retire-2026-11-02",
+      "kind": "runner_retirement",
+      "provider": "github",
+      "replacement": "macos-15",
+      "shutdown_date": "2026-11-02",
+      "source": "https://github.com/actions/runner-images"
+    },
+    {
+      "affected": [
+        "payment_method_types"
+      ],
+      "behaviour_risk": "high",
+      "fixability": "assisted",
+      "id": "stripe-endive-payment-method-types-400",
+      "kind": "breaking_change",
+      "provider": "stripe",
+      "replacement": "allowed_payment_method_types",
+      "shutdown_date": "2026-09-30",
+      "source": "https://docs.stripe.com/changelog/endive"
+    },
+    {
+      "affected": [
+        "notify.twilio.com",
+        "twilio notify"
+      ],
+      "behaviour_risk": "high",
+      "fixability": "assisted",
+      "id": "twilio-notify-eol-2027-10-31",
+      "kind": "api_shutdown",
+      "provider": "twilio",
+      "replacement": "Bulk Messaging API",
+      "shutdown_date": "2027-10-31",
+      "source": "https://www.twilio.com/en-us/changelog"
     }
   ],
   "feed_version": 1,

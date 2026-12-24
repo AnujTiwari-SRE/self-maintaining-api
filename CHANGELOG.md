@@ -1,4 +1,6 @@
 # Changelog
+## v0.9.0 — 2026-12-25
+More providers: GitHub Actions runner retirements (ubuntu-22.04, macos-14), Stripe Endive payment_method_types (assisted), Twilio Notify EOL (assisted).
 ## v0.8.0 — 2026-12-25
 Baseline blast-radius report (`sma baseline`), .sma.json ignore rules (providers/models/paths), secret redaction in reports.
 ## v0.7.0 — 2026-12-23

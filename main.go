@@ -389,7 +389,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr|open-mr <path> [flags]   (working title)")
 }
 
-const version = "0.8.0"
+const version = "0.9.0"
 
 type smaConfig struct {
 	TestCmd         string   `json:"test_cmd"`

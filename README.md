@@ -18,6 +18,7 @@ Download a binary from Releases (Linux/macOS/Windows) and verify `checksums.txt`
 ## Use
 ```
 sma feed                    # retiring models this build knows about
+sma baseline .   # blast-radius report
 sma scan .                  # findings with file:line and shutdown dates (exit 1 if any)
 sma scan . --json
 sma fix .                   # dry-run diff; only auto-fixable code/config

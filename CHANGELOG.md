@@ -1,4 +1,6 @@
 # Changelog
+## v0.8.0 — 2026-12-25
+Baseline blast-radius report (`sma baseline`), .sma.json ignore rules (providers/models/paths), secret redaction in reports.
 ## v0.7.0 — 2026-12-23
 Installation-token exchange built + tested (mock GitHub API). Signed webhook delivery proven locally (installation + push, HTTP 200; unsigned 401).
 ## v0.6.1 — 2026-12-23

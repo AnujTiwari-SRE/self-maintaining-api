@@ -30,6 +30,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -388,7 +389,79 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr|open-mr <path> [flags]   (working title)")
 }
 
-const version = "0.7.0"
+const version = "0.8.0"
+
+type smaConfig struct {
+	TestCmd         string   `json:"test_cmd"`
+	IgnoreProviders []string `json:"ignore_providers"`
+	IgnoreModels    []string `json:"ignore_models"`
+	IgnorePaths     []string `json:"ignore_paths"`
+}
+
+func loadConfig(root string) smaConfig {
+	var cfg smaConfig
+	if b, err := os.ReadFile(filepath.Join(root, ".sma.json")); err == nil {
+		json.Unmarshal(b, &cfg)
+	}
+	return cfg
+}
+
+func applyIgnores(findings []Finding, cfg smaConfig) []Finding {
+	out := findings[:0]
+	for _, f := range findings {
+		skip := false
+		for _, v := range cfg.IgnoreProviders {
+			if f.Provider == v {
+				skip = true
+			}
+		}
+		for _, v := range cfg.IgnoreModels {
+			if f.Model == v {
+				skip = true
+			}
+		}
+		for _, v := range cfg.IgnorePaths {
+			if strings.HasPrefix(f.File, v) {
+				skip = true
+			}
+		}
+		if !skip {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+var secretPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`sk-[A-Za-z0-9_-]{16,}`),
+	regexp.MustCompile(`ghp_[A-Za-z0-9]{20,}`),
+	regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`),
+	regexp.MustCompile(`xox[baprs]-[A-Za-z0-9-]{10,}`),
+	regexp.MustCompile(`AKIA[0-9A-Z]{16}`),
+	regexp.MustCompile(`(?i)(api[_-]?key|secret|token|password)\s*[:=]\s*["'][^"']{8,}["']`),
+}
+
+func redactSecrets(s string) string {
+	for _, re := range secretPatterns {
+		s = re.ReplaceAllString(s, "[REDACTED]")
+	}
+	return s
+}
+
+func renderBaseline(findings []Finding) string {
+	var b strings.Builder
+	b.WriteString("## Self-Maintaining APIs — baseline blast radius\n\n")
+	if len(findings) == 0 {
+		b.WriteString("No retiring models found in this repository. You are clear today.\n")
+		return b.String()
+	}
+	fmt.Fprintf(&b, "%d finding(s). Each names the exact location, deadline, and replacement.\n\n", len(findings))
+	for _, f := range findings {
+		fmt.Fprintf(&b, "- `%s:%d` **%s** (%s) retires **%s** -> `%s` [%s, risk=%s, %s]\n  Source: %s\n", f.File, f.Line, f.Model, f.Provider, f.ShutdownDate, f.Replacement, f.Fixability, f.BehaviourRisk, f.Context, f.Source)
+	}
+	b.WriteString("\nFix PRs open only when proof passes. Nothing auto-merges.\n")
+	return redactSecrets(b.String())
+}
 
 func main() {
 	if len(os.Args) >= 2 && (os.Args[1] == "version" || os.Args[1] == "--version") {
@@ -425,15 +498,9 @@ func main() {
 	if err := fsFlags.Parse(os.Args[3:]); err != nil {
 		os.Exit(2)
 	}
+	cfg := loadConfig(root)
 	if *testCmd == "" {
-		if b, err := os.ReadFile(filepath.Join(root, ".sma.json")); err == nil {
-			var cfg struct {
-				TestCmd string `json:"test_cmd"`
-			}
-			if json.Unmarshal(b, &cfg) == nil {
-				*testCmd = cfg.TestCmd
-			}
-		}
+		*testCmd = cfg.TestCmd
 	}
 	_, idx, err := loadFeed(*feedPath)
 	if err != nil {
@@ -441,8 +508,16 @@ func main() {
 		os.Exit(2)
 	}
 	switch cmd {
-	case "scan":
+	case "baseline":
 		findings, err := scan(root, idx)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		fmt.Print(renderBaseline(applyIgnores(findings, cfg)))
+	case "scan":
+		rawFindings, err := scan(root, idx)
+		findings := applyIgnores(rawFindings, cfg)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(2)

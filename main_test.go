@@ -202,3 +202,16 @@ func TestInstallationToken(t *testing.T) {
 		t.Fatal("bad jwt accepted")
 	}
 }
+
+func TestBaselineAndIgnoresAndRedaction(t *testing.T) {
+	f := []Finding{{File: "app.py", Line: 1, Model: "gpt-4o-2024-08-06", Provider: "openai", ShutdownDate: "2027-01-14", Replacement: "gpt-6-luna", Fixability: "auto", BehaviourRisk: "medium", Context: "code_or_config", Source: "https://example.com"}}
+	if got := renderBaseline(f); !strings.Contains(got, "app.py:1") || !strings.Contains(got, "2027-01-14") {
+		t.Fatalf("baseline missing detail: %s", got)
+	}
+	if got := applyIgnores(f, smaConfig{IgnoreProviders: []string{"openai"}}); len(got) != 0 {
+		t.Fatal("ignore_providers failed")
+	}
+	if got := redactSecrets(`key="sk-1234567890abcdefghij"`); strings.Contains(got, "sk-1234") {
+		t.Fatalf("secret not redacted: %s", got)
+	}
+}

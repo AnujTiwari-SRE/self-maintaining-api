@@ -1,4 +1,6 @@
 # Changelog
+## v0.12.0 — 2026-12-25
+OpenAPI spec diff (`sma diff old.json new.json`): removed paths/operations are BREAKING, new paths are FEATURE.
 ## v0.11.0 — 2026-12-25
 Transform library: replace, rename_field, remove_field. Slack provider (assisted).
 ## v0.10.0 — 2026-12-25

@@ -228,3 +228,16 @@ func TestRemoveFieldTransform(t *testing.T) {
 		t.Fatalf("bad result: %s", b)
 	}
 }
+
+func TestDiffSpecs(t *testing.T) {
+	oldS := []byte(`{"paths":{"/charges":{"post":{}},"/old":{"get":{}}}}`)
+	newS := []byte(`{"paths":{"/charges":{"post":{}},"/new":{"get":{}}}}`)
+	changes, err := diffSpecs(oldS, newS)
+	if err != nil || len(changes) != 2 {
+		t.Fatalf("diff failed: %v %v", changes, err)
+	}
+	joined := strings.Join(changes, "\n")
+	if !strings.Contains(joined, "BREAKING removed path /old") || !strings.Contains(joined, "FEATURE new path /new") {
+		t.Fatalf("bad diff: %s", joined)
+	}
+}

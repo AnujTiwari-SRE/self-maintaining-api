@@ -395,7 +395,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr|open-mr <path> [flags]   (working title)")
 }
 
-const version = "0.11.0"
+const version = "0.12.0"
 
 type smaConfig struct {
 	TestCmd         string   `json:"test_cmd"`
@@ -483,6 +483,24 @@ func main() {
 		for _, c := range feed.Changes {
 			fmt.Printf("%s  %s  %v -> %s  [%s]\n", c.ShutdownDate, c.Provider, c.Affected, c.Replacement, c.Fixability)
 		}
+		return
+	}
+	if len(os.Args) >= 4 && os.Args[1] == "diff" {
+		oldB, err1 := os.ReadFile(os.Args[2])
+		newB, err2 := os.ReadFile(os.Args[3])
+		if err1 != nil || err2 != nil {
+			fmt.Fprintln(os.Stderr, "error reading spec files")
+			os.Exit(2)
+		}
+		changes, err := diffSpecs(oldB, newB)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		for _, c := range changes {
+			fmt.Println(c)
+		}
+		fmt.Printf("\n%d change(s).\n", len(changes))
 		return
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "mcp" {
@@ -866,4 +884,46 @@ func digest(findings []Finding) string {
 		fmt.Fprintf(&b, "• %s:%d %s retires %s -> %s\n", f.File, f.Line, f.Model, f.ShutdownDate, f.Replacement)
 	}
 	return redactSecrets(b.String())
+}
+
+// --- OpenAPI spec diff ---
+func specPaths(data []byte) (map[string]map[string]any, error) {
+	var doc struct {
+		Paths map[string]map[string]any `json:"paths"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	return doc.Paths, nil
+}
+
+func diffSpecs(oldData, newData []byte) ([]string, error) {
+	oldPaths, err := specPaths(oldData)
+	if err != nil {
+		return nil, err
+	}
+	newPaths, err := specPaths(newData)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for path, ops := range oldPaths {
+		newOps, ok := newPaths[path]
+		if !ok {
+			out = append(out, "BREAKING removed path "+path)
+			continue
+		}
+		for method := range ops {
+			if _, ok := newOps[method]; !ok {
+				out = append(out, "BREAKING removed operation "+strings.ToUpper(method)+" "+path)
+			}
+		}
+	}
+	for path := range newPaths {
+		if _, ok := oldPaths[path]; !ok {
+			out = append(out, "FEATURE new path "+path)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }

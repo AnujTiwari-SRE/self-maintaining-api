@@ -389,7 +389,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr|open-mr <path> [flags]   (working title)")
 }
 
-const version = "0.9.0"
+const version = "0.10.0"
 
 type smaConfig struct {
 	TestCmd         string   `json:"test_cmd"`
@@ -479,6 +479,10 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "mcp" {
+		mcpServe()
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "serve" {
 		serve()
 		return
@@ -508,6 +512,13 @@ func main() {
 		os.Exit(2)
 	}
 	switch cmd {
+	case "digest":
+		findings, err := scan(root, idx)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		fmt.Print(digest(applyIgnores(findings, cfg)))
 	case "baseline":
 		findings, err := scan(root, idx)
 		if err != nil {
@@ -770,4 +781,83 @@ func installationToken(apiBase, jwt string, installationID int64) (string, error
 // cloneURL embeds the installation token for git clone/push. Never log this.
 func cloneURL(fullName, token string) string {
 	return fmt.Sprintf("https://x-access-token:%s@github.com/%s.git", token, fullName)
+}
+
+// --- MCP server (stdio JSON-RPC) and digest ---
+func mcpServe() {
+	dec := json.NewDecoder(os.Stdin)
+	enc := json.NewEncoder(os.Stdout)
+	for {
+		var req struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+			Method  string          `json:"method"`
+			Params  json.RawMessage `json:"params"`
+		}
+		if err := dec.Decode(&req); err != nil {
+			return
+		}
+		reply := func(result any) {
+			enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		}
+		switch req.Method {
+		case "initialize":
+			reply(map[string]any{"protocolVersion": "2024-11-05", "serverInfo": map[string]any{"name": "sma", "version": version}, "capabilities": map[string]any{"tools": map[string]any{}}})
+		case "tools/list":
+			reply(map[string]any{"tools": []map[string]any{
+				{"name": "scan", "description": "Scan a repo for retiring APIs/models", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}}, "required": []string{"path"}}},
+				{"name": "baseline", "description": "Blast-radius report for a repo", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}}, "required": []string{"path"}}},
+				{"name": "feed", "description": "List tracked provider changes", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
+			}})
+		case "tools/call":
+			var p struct {
+				Name      string `json:"name"`
+				Arguments struct {
+					Path string `json:"path"`
+				} `json:"arguments"`
+			}
+			json.Unmarshal(req.Params, &p)
+			feed, idx, _ := loadFeed("")
+			text := ""
+			switch p.Name {
+			case "feed":
+				for _, c := range feed.Changes {
+					text += fmt.Sprintf("%s %s %v -> %s [%s]\n", c.ShutdownDate, c.Provider, c.Affected, c.Replacement, c.Fixability)
+				}
+			case "scan", "baseline":
+				findings, err := scan(p.Arguments.Path, idx)
+				if err != nil {
+					text = "error: " + err.Error()
+				} else if p.Name == "baseline" {
+					text = renderBaseline(findings)
+				} else {
+					for _, f := range findings {
+						text += fmt.Sprintf("%s %s:%d %s -> %s [%s]\n", f.ShutdownDate, f.File, f.Line, f.Model, f.Replacement, f.Fixability)
+					}
+					if text == "" {
+						text = "0 findings. Clear."
+					}
+				}
+			default:
+				text = "unknown tool"
+			}
+			reply(map[string]any{"content": []map[string]any{{"type": "text", "text": redactSecrets(text)}}})
+		default:
+			if req.ID != nil {
+				reply(map[string]any{})
+			}
+		}
+	}
+}
+
+func digest(findings []Finding) string {
+	if len(findings) == 0 {
+		return "" // quiet weeks send nothing
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Self-Maintaining APIs: %d finding(s) need attention\n", len(findings))
+	for _, f := range findings {
+		fmt.Fprintf(&b, "• %s:%d %s retires %s -> %s\n", f.File, f.Line, f.Model, f.ShutdownDate, f.Replacement)
+	}
+	return redactSecrets(b.String())
 }

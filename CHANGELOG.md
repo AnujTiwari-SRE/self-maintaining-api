@@ -1,4 +1,6 @@
 # Changelog
+## v0.10.0 — 2026-12-25
+MCP server (`sma mcp`, scan/baseline/feed tools for coding agents), digest command (quiet when clear).
 ## v0.9.0 — 2026-12-25
 More providers: GitHub Actions runner retirements (ubuntu-22.04, macos-14), Stripe Endive payment_method_types (assisted), Twilio Notify EOL (assisted).
 ## v0.8.0 — 2026-12-25

@@ -395,7 +395,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr|open-mr <path> [flags]   (working title)")
 }
 
-const version = "0.12.0"
+const version = "0.13.0"
 
 type smaConfig struct {
 	TestCmd         string   `json:"test_cmd"`
@@ -887,25 +887,192 @@ func digest(findings []Finding) string {
 }
 
 // --- OpenAPI spec diff ---
-func specPaths(data []byte) (map[string]map[string]any, error) {
-	var doc struct {
-		Paths map[string]map[string]any `json:"paths"`
-	}
+// Path/operation diff plus field-level diff: removed fields, newly
+// required fields, type changes and removed enum values are BREAKING;
+// new paths, operations and optional fields are FEATURE. Local $ref
+// pointers into components/schemas are resolved; recursion is depth
+// capped so self-referencing schemas cannot loop.
+
+func parseSpec(data []byte) (map[string]any, error) {
+	var doc map[string]any
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, err
 	}
-	return doc.Paths, nil
+	return doc, nil
+}
+
+func asMap(v any) map[string]any {
+	m, _ := v.(map[string]any)
+	return m
+}
+
+func asList(v any) []any {
+	l, _ := v.([]any)
+	return l
+}
+
+func resolveRef(schema, root map[string]any) map[string]any {
+	for i := 0; i < 10 && schema != nil; i++ {
+		ref, _ := schema["$ref"].(string)
+		if !strings.HasPrefix(ref, "#/") {
+			return schema
+		}
+		cur := any(root)
+		for _, part := range strings.Split(ref[2:], "/") {
+			part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
+			cur = asMap(cur)[part]
+			if cur == nil {
+				return schema
+			}
+		}
+		schema = asMap(cur)
+	}
+	return schema
+}
+
+func stringSet(v any) map[string]bool {
+	out := map[string]bool{}
+	for _, item := range asList(v) {
+		if s, ok := item.(string); ok {
+			out[s] = true
+		}
+	}
+	return out
+}
+
+func enumSet(v any) map[string]bool {
+	out := map[string]bool{}
+	for _, item := range asList(v) {
+		out[fmt.Sprintf("%v", item)] = true
+	}
+	return out
+}
+
+func compareSchema(prefix string, oldS, newS, oldRoot, newRoot map[string]any, depth int, out *[]string) {
+	if depth > 8 || oldS == nil || newS == nil {
+		return
+	}
+	oldS = resolveRef(oldS, oldRoot)
+	newS = resolveRef(newS, newRoot)
+	if oldS == nil || newS == nil {
+		return
+	}
+	if ot, nt := fmt.Sprintf("%v", oldS["type"]), fmt.Sprintf("%v", newS["type"]); oldS["type"] != nil && newS["type"] != nil && ot != nt {
+		*out = append(*out, fmt.Sprintf("BREAKING type changed %s: %s -> %s", prefix, ot, nt))
+	}
+	oldEnum, newEnum := enumSet(oldS["enum"]), enumSet(newS["enum"])
+	for v := range oldEnum {
+		if !newEnum[v] {
+			*out = append(*out, "BREAKING enum value removed "+prefix+": "+v)
+		}
+	}
+	for v := range newEnum {
+		if len(oldEnum) > 0 && !oldEnum[v] {
+			*out = append(*out, "FEATURE enum value added "+prefix+": "+v)
+		}
+	}
+	oldProps, newProps := asMap(oldS["properties"]), asMap(newS["properties"])
+	oldReq, newReq := stringSet(oldS["required"]), stringSet(newS["required"])
+	for name, oldProp := range oldProps {
+		newProp, ok := newProps[name]
+		if !ok {
+			*out = append(*out, "BREAKING removed field "+prefix+"."+name)
+			continue
+		}
+		if newReq[name] && !oldReq[name] {
+			*out = append(*out, "BREAKING field became required "+prefix+"."+name)
+		}
+		compareSchema(prefix+"."+name, asMap(oldProp), asMap(newProp), oldRoot, newRoot, depth+1, out)
+	}
+	for name := range newProps {
+		if _, ok := oldProps[name]; ok {
+			continue
+		}
+		if newReq[name] {
+			*out = append(*out, "BREAKING new required field "+prefix+"."+name)
+		} else {
+			*out = append(*out, "FEATURE new optional field "+prefix+"."+name)
+		}
+	}
+	if oldItems, newItems := asMap(oldS["items"]), asMap(newS["items"]); oldItems != nil && newItems != nil {
+		compareSchema(prefix+"[]", oldItems, newItems, oldRoot, newRoot, depth+1, out)
+	}
+}
+
+func contentSchema(holder map[string]any) map[string]any {
+	for _, media := range asMap(holder["content"]) {
+		if s := asMap(asMap(media)["schema"]); s != nil {
+			return s
+		}
+	}
+	return nil
+}
+
+func compareOperation(prefix string, oldOp, newOp, oldRoot, newRoot map[string]any, out *[]string) {
+	// Parameters, keyed by name+location.
+	type param struct{ required bool }
+	params := func(op, root map[string]any) map[string]param {
+		m := map[string]param{}
+		for _, p := range asList(op["parameters"]) {
+			pm := resolveRef(asMap(p), root)
+			name, _ := pm["name"].(string)
+			in, _ := pm["in"].(string)
+			if name != "" {
+				req, _ := pm["required"].(bool)
+				m[name+" ("+in+")"] = param{req}
+			}
+		}
+		return m
+	}
+	oldParams, newParams := params(oldOp, oldRoot), params(newOp, newRoot)
+	for name, op := range oldParams {
+		np, ok := newParams[name]
+		if !ok {
+			*out = append(*out, "BREAKING removed parameter "+prefix+" "+name)
+		} else if np.required && !op.required {
+			*out = append(*out, "BREAKING parameter became required "+prefix+" "+name)
+		}
+	}
+	for name, np := range newParams {
+		if _, ok := oldParams[name]; !ok {
+			if np.required {
+				*out = append(*out, "BREAKING new required parameter "+prefix+" "+name)
+			} else {
+				*out = append(*out, "FEATURE new optional parameter "+prefix+" "+name)
+			}
+		}
+	}
+	// Request body fields.
+	oldReq := contentSchema(asMap(oldOp["requestBody"]))
+	newReq := contentSchema(asMap(newOp["requestBody"]))
+	if oldReq != nil && newReq != nil {
+		compareSchema(prefix+" request", oldReq, newReq, oldRoot, newRoot, 0, out)
+	}
+	// Response fields, per status code present in both.
+	oldResp, newResp := asMap(oldOp["responses"]), asMap(newOp["responses"])
+	for code, oldR := range oldResp {
+		newR, ok := newResp[code]
+		if !ok {
+			*out = append(*out, "BREAKING removed response "+prefix+" "+code)
+			continue
+		}
+		oldSchema, newSchema := contentSchema(asMap(oldR)), contentSchema(asMap(newR))
+		if oldSchema != nil && newSchema != nil {
+			compareSchema(prefix+" response "+code, oldSchema, newSchema, oldRoot, newRoot, 0, out)
+		}
+	}
 }
 
 func diffSpecs(oldData, newData []byte) ([]string, error) {
-	oldPaths, err := specPaths(oldData)
+	oldDoc, err := parseSpec(oldData)
 	if err != nil {
 		return nil, err
 	}
-	newPaths, err := specPaths(newData)
+	newDoc, err := parseSpec(newData)
 	if err != nil {
 		return nil, err
 	}
+	oldPaths, newPaths := asMap(oldDoc["paths"]), asMap(newDoc["paths"])
 	var out []string
 	for path, ops := range oldPaths {
 		newOps, ok := newPaths[path]
@@ -913,17 +1080,33 @@ func diffSpecs(oldData, newData []byte) ([]string, error) {
 			out = append(out, "BREAKING removed path "+path)
 			continue
 		}
-		for method := range ops {
-			if _, ok := newOps[method]; !ok {
+		for method, oldOp := range asMap(ops) {
+			newOp, ok := asMap(newOps)[method]
+			if !ok {
 				out = append(out, "BREAKING removed operation "+strings.ToUpper(method)+" "+path)
+				continue
+			}
+			compareOperation(strings.ToUpper(method)+" "+path, asMap(oldOp), asMap(newOp), oldDoc, newDoc, &out)
+		}
+	}
+	for path, ops := range newPaths {
+		oldOps, ok := oldPaths[path]
+		if !ok {
+			out = append(out, "FEATURE new path "+path)
+			continue
+		}
+		for method := range asMap(ops) {
+			if _, ok := asMap(oldOps)[method]; !ok {
+				out = append(out, "FEATURE new operation "+strings.ToUpper(method)+" "+path)
 			}
 		}
 	}
-	for path := range newPaths {
-		if _, ok := oldPaths[path]; !ok {
-			out = append(out, "FEATURE new path "+path)
+	sort.Strings(out)
+	deduped := out[:0]
+	for i, s := range out {
+		if i == 0 || s != out[i-1] {
+			deduped = append(deduped, s)
 		}
 	}
-	sort.Strings(out)
-	return out, nil
+	return deduped, nil
 }

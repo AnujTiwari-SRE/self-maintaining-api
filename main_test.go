@@ -241,3 +241,40 @@ func TestDiffSpecs(t *testing.T) {
 		t.Fatalf("bad diff: %s", joined)
 	}
 }
+
+func TestDiffSpecsFieldLevel(t *testing.T) {
+	oldS := []byte(`{"paths":{"/charges":{"post":{
+		"parameters":[{"name":"expand","in":"query","required":false}],
+		"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Charge"}}}},
+		"responses":{"200":{"content":{"application/json":{"schema":{"type":"object","properties":{"id":{"type":"string"},"receipt_url":{"type":"string"}}}}}}}}}},
+		"components":{"schemas":{"Charge":{"type":"object","required":["amount"],
+		"properties":{"amount":{"type":"integer"},"currency":{"type":"string","enum":["usd","eur"]},"description":{"type":"string"}}}}}}`)
+	newS := []byte(`{"paths":{"/charges":{"post":{
+		"parameters":[{"name":"expand","in":"query","required":true},{"name":"trace","in":"header","required":false}],
+		"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Charge"}}}},
+		"responses":{"200":{"content":{"application/json":{"schema":{"type":"object","properties":{"id":{"type":"string"},"status":{"type":"string"}}}}}}}}}},
+		"components":{"schemas":{"Charge":{"type":"object","required":["amount","currency","idempotency_key"],
+		"properties":{"amount":{"type":"string"},"currency":{"type":"string","enum":["usd","inr"]},"idempotency_key":{"type":"string"},"metadata":{"type":"object"}}}}}}`)
+	changes, err := diffSpecs(oldS, newS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(changes, "\n")
+	for _, want := range []string{
+		"BREAKING removed field POST /charges request.description",
+		"BREAKING new required field POST /charges request.idempotency_key",
+		"BREAKING field became required POST /charges request.currency",
+		"BREAKING type changed POST /charges request.amount: integer -> string",
+		"BREAKING enum value removed POST /charges request.currency: eur",
+		"FEATURE enum value added POST /charges request.currency: inr",
+		"FEATURE new optional field POST /charges request.metadata",
+		"BREAKING removed field POST /charges response 200.receipt_url",
+		"FEATURE new optional field POST /charges response 200.status",
+		"BREAKING parameter became required POST /charges expand (query)",
+		"FEATURE new optional parameter POST /charges trace (header)",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q in:\n%s", want, joined)
+		}
+	}
+}

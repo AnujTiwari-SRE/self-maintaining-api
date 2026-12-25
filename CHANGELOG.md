@@ -1,4 +1,6 @@
 # Changelog
+## v0.13.0 — 2026-12-25
+Field-level OpenAPI diff: removed/new-required/type-changed fields, enum changes, parameters, $ref resolution.
 ## v0.12.0 — 2026-12-25
 OpenAPI spec diff (`sma diff old.json new.json`): removed paths/operations are BREAKING, new paths are FEATURE.
 ## v0.11.0 — 2026-12-25

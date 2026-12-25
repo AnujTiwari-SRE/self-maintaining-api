@@ -278,3 +278,18 @@ func TestDiffSpecsFieldLevel(t *testing.T) {
 		}
 	}
 }
+
+func FuzzDiffSpecs(f *testing.F) {
+	f.Add([]byte(`{"paths":{"/a":{"get":{}}}}`), []byte(`{"paths":{"/b":{"get":{}}}}`))
+	f.Add([]byte(`not json`), []byte(`{}`))
+	f.Fuzz(func(t *testing.T, oldS, newS []byte) {
+		_, _ = diffSpecs(oldS, newS) // must never panic
+	})
+}
+
+func FuzzVerifySignature(f *testing.F) {
+	f.Add("secret", []byte("body"), "sha256=abc")
+	f.Fuzz(func(t *testing.T, secret string, body []byte, header string) {
+		_ = verifySignature(secret, body, header)
+	})
+}

@@ -1,4 +1,6 @@
 # Changelog
+## v0.15.0 — 2026-12-25
+Graceful shutdown on SIGTERM/SIGINT, fuzz tests for spec diff and signature verification.
 ## v0.14.0 — 2026-12-25
 Production hardening: HTTP server/client timeouts, method checks, security header, symlink-safe scan, snippet secret redaction.
 ## v0.13.0 — 2026-12-25

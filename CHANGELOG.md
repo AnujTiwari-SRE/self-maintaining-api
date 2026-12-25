@@ -1,4 +1,6 @@
 # Changelog
+## v0.14.0 — 2026-12-25
+Production hardening: HTTP server/client timeouts, method checks, security header, symlink-safe scan, snippet secret redaction.
 ## v0.13.0 — 2026-12-25
 Field-level OpenAPI diff: removed/new-required/type-changed fields, enum changes, parameters, $ref resolution.
 ## v0.12.0 — 2026-12-25

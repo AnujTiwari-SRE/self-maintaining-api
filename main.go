@@ -110,6 +110,9 @@ func scan(root string, idx map[string]Change) ([]Finding, error) {
 		if err != nil {
 			return nil // unreadable entries are skipped, not fatal
 		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil // never follow symlinks out of the repo
+		}
 		if d.IsDir() {
 			if skipDirs[d.Name()] && p != root {
 				return filepath.SkipDir
@@ -170,7 +173,7 @@ func scan(root string, idx map[string]Change) ([]Finding, error) {
 				}
 				findings = append(findings, Finding{File: rel, Line: i + 1, Model: model, Provider: c.Provider,
 					ShutdownDate: c.ShutdownDate, Replacement: c.Replacement, Fixability: c.Fixability,
-					BehaviourRisk: c.BehaviourRisk, Context: ctx, ChangeID: c.ID, Source: c.Source, Snippet: snip, Transform: c.Transform})
+					BehaviourRisk: c.BehaviourRisk, Context: ctx, ChangeID: c.ID, Source: c.Source, Snippet: redactSecrets(snip), Transform: c.Transform})
 			}
 		}
 		return nil
@@ -259,6 +262,9 @@ func copyTree(src, dst string) error {
 			return nil
 		}
 		rel, _ := filepath.Rel(src, p)
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil // never follow symlinks out of the repo
+		}
 		if d.IsDir() {
 			if skipDirs[d.Name()] && p != src {
 				return filepath.SkipDir
@@ -395,7 +401,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr|open-mr <path> [flags]   (working title)")
 }
 
-const version = "0.13.0"
+const version = "0.14.0"
 
 type smaConfig struct {
 	TestCmd         string   `json:"test_cmd"`
@@ -713,9 +719,18 @@ func serve() {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Write([]byte("ok\n"))
 	})
 	mux.HandleFunc("/webhook", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		if !verifySignature(secret, body, r.Header.Get("X-Hub-Signature-256")) {
 			http.Error(w, "bad signature", http.StatusUnauthorized)
@@ -736,7 +751,8 @@ func serve() {
 		w.Write([]byte("accepted\n"))
 	})
 	fmt.Println("sma serve listening on", addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
+	if err := srv.ListenAndServe(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
@@ -782,7 +798,8 @@ func installationToken(apiBase, jwt string, installationID int64) (string, error
 	}
 	req.Header.Set("Authorization", "Bearer "+jwt)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}

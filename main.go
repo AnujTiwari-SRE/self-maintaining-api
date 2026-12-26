@@ -404,7 +404,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr|open-mr <path> [flags]   (working title)")
 }
 
-const version = "0.15.0"
+const version = "0.16.0"
 
 type smaConfig struct {
 	TestCmd         string   `json:"test_cmd"`
@@ -751,6 +751,9 @@ func serve() {
 		}
 		json.Unmarshal(body, &payload)
 		fmt.Printf("event=%s action=%s repo=%s installation=%d\n", event, payload.Action, payload.Repository.FullName, payload.Installation.ID)
+		if (event == "push" || event == "installation") && payload.Repository.FullName != "" && payload.Installation.ID != 0 {
+			go processRepo(payload.Repository.FullName, payload.Installation.ID)
+		}
 		w.Write([]byte("accepted\n"))
 	})
 	fmt.Println("sma serve listening on", addr)
@@ -1138,4 +1141,99 @@ func diffSpecs(oldData, newData []byte) ([]string, error) {
 		}
 	}
 	return deduped, nil
+}
+
+// --- Hosted flow: clone -> prove -> PR/issue (opt-in via SMA_ENABLE_PR=1) ---
+func ghAPI(token, method, path string, body any) (int, []byte, error) {
+	var rdr io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rdr = strings.NewReader(string(b))
+	}
+	req, err := http.NewRequest(method, "https://api.github.com"+path, rdr)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, out, nil
+}
+
+func processRepo(fullName string, installationID int64) {
+	if os.Getenv("SMA_ENABLE_PR") != "1" {
+		fmt.Printf("hosted flow disabled (SMA_ENABLE_PR!=1) repo=%s\n", fullName)
+		return
+	}
+	appID := os.Getenv("SMA_APP_ID")
+	keyPath := os.Getenv("SMA_PRIVATE_KEY_PATH")
+	keyPEM, err := os.ReadFile(keyPath)
+	if err != nil || appID == "" {
+		fmt.Printf("hosted flow: missing app credentials repo=%s\n", fullName)
+		return
+	}
+	jwt, err := appJWT(appID, keyPEM, time.Now())
+	if err != nil {
+		fmt.Printf("hosted flow: jwt failed repo=%s\n", fullName)
+		return
+	}
+	token, err := installationToken("https://api.github.com", jwt, installationID)
+	if err != nil {
+		fmt.Printf("hosted flow: token failed repo=%s err=%v\n", fullName, err)
+		return
+	}
+	tmp, err := os.MkdirTemp("", "sma-repo-*")
+	if err != nil {
+		return
+	}
+	defer os.RemoveAll(tmp)
+	clone := exec.Command("git", "clone", "--depth", "1", cloneURL(fullName, token), tmp)
+	if out, err := clone.CombinedOutput(); err != nil {
+		fmt.Printf("hosted flow: clone failed repo=%s out=%s\n", fullName, redactSecrets(string(out)))
+		return
+	}
+	_, idx, _ := loadFeed("")
+	cfg := loadConfig(tmp)
+	bundle, err := prove(tmp, cfg.TestCmd, idx)
+	if err != nil || len(bundle.Findings) == 0 {
+		fmt.Printf("hosted flow: no findings repo=%s\n", fullName)
+		return
+	}
+	body := renderPR(bundle)
+	if bundle.Verdict != "PR" {
+		code, _, _ := ghAPI(token, "POST", "/repos/"+fullName+"/issues", map[string]any{
+			"title": "Retiring APIs need a human (proof incomplete)", "body": body})
+		fmt.Printf("hosted flow: issue opened repo=%s http=%d verdict=%s\n", fullName, code, bundle.Verdict)
+		return
+	}
+	branch := "sma/fix-retiring-apis"
+	steps := [][]string{
+		{"-C", tmp, "checkout", "-b", branch},
+		{"-C", tmp, "config", "user.email", "sma@ciagotech.com"},
+		{"-C", tmp, "config", "user.name", "Self-Maintaining APIs"},
+	}
+	for _, args := range steps {
+		exec.Command("git", args...).Run()
+	}
+	findings, _ := scan(tmp, idx)
+	if _, _, err := applyFixes(tmp, findings, true); err != nil {
+		fmt.Printf("hosted flow: fix failed repo=%s\n", fullName)
+		return
+	}
+	exec.Command("git", "-C", tmp, "add", "-A").Run()
+	exec.Command("git", "-C", tmp, "commit", "-m", "fix: migrate retiring APIs (proof attached)").Run()
+	push := exec.Command("git", "-C", tmp, "push", "origin", branch)
+	if out, err := push.CombinedOutput(); err != nil {
+		fmt.Printf("hosted flow: push failed repo=%s out=%s\n", fullName, redactSecrets(string(out)))
+		return
+	}
+	code, _, _ := ghAPI(token, "POST", "/repos/"+fullName+"/pulls", map[string]any{
+		"title": "fix: migrate retiring APIs (proof attached)", "head": branch, "base": "main", "body": body})
+	fmt.Printf("hosted flow: PR opened repo=%s http=%d\n", fullName, code)
 }

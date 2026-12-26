@@ -1,4 +1,6 @@
 # Changelog
+## v0.16.0 — 2026-12-26
+Hosted flow wiring: webhook -> clone -> prove -> PR (proof PASS) or issue, opt-in SMA_ENABLE_PR=1.
 ## v0.15.0 — 2026-12-25
 Graceful shutdown on SIGTERM/SIGINT, fuzz tests for spec diff and signature verification.
 ## v0.14.0 — 2026-12-25

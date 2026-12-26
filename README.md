@@ -46,3 +46,4 @@ v0.5.0: scanner, fixer, proof gate and PR renderer. GitLab MR flow shipped; host
 
 ## Licence
 Apache-2.0. Built by Ciago Technologies.
+

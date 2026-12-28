@@ -1,4 +1,6 @@
 # Changelog
+## v0.17.0 — 2026-12-28
+Security audit fixes: hosted flow never executes repo-controlled test_cmd (operator SMA_HOSTED_TEST_CMD only), repo name validation, clone separator, test timeout + scrubbed env.
 ## v0.16.0 — 2026-12-26
 Hosted flow wiring: webhook -> clone -> prove -> PR (proof PASS) or issue, opt-in SMA_ENABLE_PR=1.
 ## v0.15.0 — 2026-12-25

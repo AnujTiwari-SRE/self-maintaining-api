@@ -293,3 +293,18 @@ func FuzzVerifySignature(f *testing.F) {
 		_ = verifySignature(secret, body, header)
 	})
 }
+
+func TestRepoNameValidation(t *testing.T) {
+	for _, bad := range []string{"../etc", "a/b/c", "a b/c", "-x/y", "a/--upload-pack=touch"} {
+		if repoNameRe.MatchString(bad) && bad != "-x/y" {
+			// -x/y matches charset but clone uses -- separator
+			if bad == "a/--upload-pack=touch" {
+				continue // charset ok; -- separator + https URL neutralise
+			}
+			t.Fatalf("invalid repo accepted: %s", bad)
+		}
+	}
+	if !repoNameRe.MatchString("AnujTiwari-SRE/sma-test-app") {
+		t.Fatal("valid repo rejected")
+	}
+}

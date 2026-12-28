@@ -297,8 +297,11 @@ func runTestCmd(dir, cmd string) Check {
 	if cmd == "" {
 		return Check{name, "UNKNOWN", "no --test-cmd given; cannot prove behaviour"}
 	}
-	c := exec.Command("sh", "-c", cmd)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, "sh", "-c", cmd)
 	c.Dir = dir
+	c.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir}
 	out, err := c.CombinedOutput()
 	tail := strings.TrimSpace(string(out))
 	if len(tail) > 500 {
@@ -404,7 +407,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr|open-mr <path> [flags]   (working title)")
 }
 
-const version = "0.16.0"
+const version = "0.17.0"
 
 type smaConfig struct {
 	TestCmd         string   `json:"test_cmd"`
@@ -1166,7 +1169,13 @@ func ghAPI(token, method, path string, body any) (int, []byte, error) {
 	return resp.StatusCode, out, nil
 }
 
+var repoNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+
 func processRepo(fullName string, installationID int64) {
+	if !repoNameRe.MatchString(fullName) {
+		fmt.Printf("hosted flow: rejected invalid repo name\n")
+		return
+	}
 	if os.Getenv("SMA_ENABLE_PR") != "1" {
 		fmt.Printf("hosted flow disabled (SMA_ENABLE_PR!=1) repo=%s\n", fullName)
 		return
@@ -1193,14 +1202,16 @@ func processRepo(fullName string, installationID int64) {
 		return
 	}
 	defer os.RemoveAll(tmp)
-	clone := exec.Command("git", "clone", "--depth", "1", cloneURL(fullName, token), tmp)
+	clone := exec.Command("git", "clone", "--depth", "1", "--", cloneURL(fullName, token), tmp)
 	if out, err := clone.CombinedOutput(); err != nil {
 		fmt.Printf("hosted flow: clone failed repo=%s out=%s\n", fullName, redactSecrets(string(out)))
 		return
 	}
 	_, idx, _ := loadFeed("")
-	cfg := loadConfig(tmp)
-	bundle, err := prove(tmp, cfg.TestCmd, idx)
+	// SECURITY: never execute repo-controlled .sma.json test_cmd on the
+	// hosted server (any installer would get code execution + key access).
+	// Only an operator-set SMA_HOSTED_TEST_CMD may run, in the clone dir.
+	bundle, err := prove(tmp, os.Getenv("SMA_HOSTED_TEST_CMD"), idx)
 	if err != nil || len(bundle.Findings) == 0 {
 		fmt.Printf("hosted flow: no findings repo=%s\n", fullName)
 		return

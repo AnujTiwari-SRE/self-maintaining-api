@@ -12,3 +12,51 @@ jobs:
           go-version: "1.24"
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./... && go test ./... && go build -o sma .
+  sonar:
+    runs-on: ubuntu-latest
+    # $0: ephemeral SonarQube Community in CI. Advisory until Anuj sets
+    # SONAR_HOST_URL + SONAR_TOKEN (then point scanner there and gate).
+    continue-on-error: true
+    services:
+      sonarqube:
+        image: sonarqube:community
+        ports: ["9000:9000"]
+        env:
+          SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Wait for SonarQube
+        run: |
+          for i in $(seq 1 60); do
+            s=$(curl -s http://localhost:9000/api/system/status || true)
+            echo "$s" | grep -q '"status":"UP"' && exit 0; sleep 5
+          done; echo "SonarQube not UP (UNKNOWN, advisory)"; exit 1
+      - name: Sonar scan (ephemeral, advisory)
+        env:
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -n "$SONAR_HOST_URL" ]; then echo "Using Anuj's Sonar server"; else echo "No SONAR_HOST_URL secret: ephemeral scan only, not blocking"; fi
+          docker run --rm --network host -v "$PWD:/usr/src" sonarsource/sonar-scanner-cli \
+            -Dsonar.projectKey=self-maintaining-api -Dsonar.sources=. \
+            -Dsonar.host.url=http://localhost:9000 \
+            -Dsonar.login=admin -Dsonar.password=admin || echo "Sonar scan UNKNOWN/advisory"
+  zap:
+    runs-on: ubuntu-latest
+    # OWASP ZAP baseline against sma server started IN CI (never prod).
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.24" }
+      - run: go build -o sma .
+      - name: Start sma in CI
+        run: |
+          SMA_WEBHOOK_SECRET=ci-only ./sma serve :18080 &
+          for i in $(seq 1 30); do curl -sf http://localhost:18080/healthz && break; sleep 1; done
+      - name: OWASP ZAP baseline
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: "http://localhost:18080"
+          cmd_options: "-a"
+          fail_action: false

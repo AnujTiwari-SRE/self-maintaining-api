@@ -14,8 +14,10 @@ jobs:
       - run: go vet ./... && go test ./... && go build -o sma .
   sonar:
     runs-on: ubuntu-latest
-    # ONE shared SonarQube (ciago-sma). Live only after Anuj's Cloudflare
-    # Tunnel step + SONAR_HOST_URL/SONAR_TOKEN secrets. Until then UNKNOWN.
+    # Route 1 (Anuj 2026-12-30): Sonar scan runs VM-local (127.0.0.1:19001)
+    # on main+schedule, never fork PR code on VM. Cloudflare Access OTP
+    # cannot work for CI scanner. This GH job stays UNKNOWN until one
+    # real VM scan proven; Sonar required only after that.
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -27,7 +29,7 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: |
           if [ -z "$SONAR_HOST_URL" ] || [ -z "$SONAR_TOKEN" ]; then
-            echo "Sonar UNKNOWN: SONAR_HOST_URL/SONAR_TOKEN not set (tunnel pending). Not a PASS."
+            echo "Sonar UNKNOWN here: Route 1 VM-local scan pending proof. Not a PASS."
             exit 0
           fi
           go test ./... -coverprofile=coverage.out
@@ -49,4 +51,4 @@ jobs:
         with:
           target: "http://localhost:18080"
           cmd_options: "-a"
-          fail_action: false
+          fail_action: true

@@ -14,34 +14,24 @@ jobs:
       - run: go vet ./... && go test ./... && go build -o sma .
   sonar:
     runs-on: ubuntu-latest
-    # $0: ephemeral SonarQube Community in CI. Advisory until Anuj sets
-    # SONAR_HOST_URL + SONAR_TOKEN (then point scanner there and gate).
-    continue-on-error: true
-    services:
-      sonarqube:
-        image: sonarqube:community
-        ports: ["9000:9000"]
-        env:
-          SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+    # ONE shared SonarQube (ciago-sma). Live only after Anuj's Cloudflare
+    # Tunnel step + SONAR_HOST_URL/SONAR_TOKEN secrets. Until then UNKNOWN.
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - name: Wait for SonarQube
-        run: |
-          for i in $(seq 1 60); do
-            s=$(curl -s http://localhost:9000/api/system/status || true)
-            echo "$s" | grep -q '"status":"UP"' && exit 0; sleep 5
-          done; echo "SonarQube not UP (UNKNOWN, advisory)"; exit 1
-      - name: Sonar scan (ephemeral, advisory)
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.24" }
+      - name: Sonar scan (gated on secrets)
         env:
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: |
-          if [ -n "$SONAR_HOST_URL" ]; then echo "Using Anuj's Sonar server"; else echo "No SONAR_HOST_URL secret: ephemeral scan only, not blocking"; fi
-          docker run --rm --network host -v "$PWD:/usr/src" sonarsource/sonar-scanner-cli \
-            -Dsonar.projectKey=self-maintaining-api -Dsonar.sources=. \
-            -Dsonar.host.url=http://localhost:9000 \
-            -Dsonar.login=admin -Dsonar.password=admin || echo "Sonar scan UNKNOWN/advisory"
+          if [ -z "$SONAR_HOST_URL" ] || [ -z "$SONAR_TOKEN" ]; then
+            echo "Sonar UNKNOWN: SONAR_HOST_URL/SONAR_TOKEN not set (tunnel pending). Not a PASS."
+            exit 0
+          fi
+          go test ./... -coverprofile=coverage.out
+          docker run --rm -v "$PWD:/usr/src" -e SONAR_HOST_URL -e SONAR_TOKEN             sonarsource/sonar-scanner-cli
   zap:
     runs-on: ubuntu-latest
     # OWASP ZAP baseline against sma server started IN CI (never prod).

@@ -44,7 +44,7 @@ jobs:
       - run: go build -o sma .
       - name: Start sma in CI
         run: |
-          SMA_WEBHOOK_SECRET=ci-only ./sma serve :18080 &
+          SMA_ADDR=:18080 SMA_WEBHOOK_SECRET=ci-only ./sma serve &
           for i in $(seq 1 30); do curl -sf http://localhost:18080/healthz && break; sleep 1; done
       - name: OWASP ZAP baseline (host network, CI server only)
         run: |

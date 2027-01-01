@@ -1,4 +1,6 @@
 # Changelog
+## v0.18.0 — 2027-01-01
+Security headers on all responses (CSP, frame deny, referrer, no-store) for ZAP baseline; structured JSON logging for webhook events.
 ## v0.17.0 — 2026-12-28
 Security audit fixes: hosted flow never executes repo-controlled test_cmd (operator SMA_HOSTED_TEST_CMD only), repo name validation, clone separator, test timeout + scrubbed env.
 ## v0.16.0 — 2026-12-26

@@ -407,7 +407,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: sma scan|fix|prove|pr|open-pr|open-mr <path> [flags]   (working title)")
 }
 
-const version = "0.17.0"
+const version = "0.18.0"
 
 type smaConfig struct {
 	TestCmd         string   `json:"test_cmd"`
@@ -479,6 +479,13 @@ func renderBaseline(findings []Finding) string {
 	}
 	b.WriteString("\nFix PRs open only when proof passes. Nothing auto-merges.\n")
 	return redactSecrets(b.String())
+}
+
+func logJSON(event string, fields map[string]any) {
+	fields["event"] = event
+	fields["ts"] = time.Now().UTC().Format(time.RFC3339)
+	b, _ := json.Marshal(fields)
+	fmt.Println(string(b))
 }
 
 func main() {
@@ -724,6 +731,18 @@ func serve() {
 		addr = ":8790"
 	}
 	mux := http.NewServeMux()
+	secure := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("X-Frame-Options", "DENY")
+			h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("Cache-Control", "no-store")
+			next.ServeHTTP(w, r)
+		})
+	}
+	_ = secure
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -753,14 +772,14 @@ func serve() {
 			} `json:"repository"`
 		}
 		json.Unmarshal(body, &payload)
-		fmt.Printf("event=%s action=%s repo=%s installation=%d\n", event, payload.Action, payload.Repository.FullName, payload.Installation.ID)
+		logJSON("webhook", map[string]any{"event": event, "action": payload.Action, "repo": payload.Repository.FullName, "installation": payload.Installation.ID})
 		if (event == "push" || event == "installation") && payload.Repository.FullName != "" && payload.Installation.ID != 0 {
 			go processRepo(payload.Repository.FullName, payload.Installation.ID)
 		}
 		w.Write([]byte("accepted\n"))
 	})
 	fmt.Println("sma serve listening on", addr)
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
+	srv := &http.Server{Addr: addr, Handler: secure(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	go func() {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
